@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -34,7 +35,12 @@ async def save_uploads(
                 status_code=400, detail="Attached file has no MIME type."
             )
         file_data = await file.read()
-        if file.content_type == "text/csv":
+        is_csv = file.content_type == "text/csv"
+        is_dsc_text = (
+            file.content_type == "text/plain"
+            and Path(file.filename or "").suffix.lower() == ".txt"
+        )
+        if is_csv or is_dsc_text:
             session.register_uploaded_file(file.filename or "uploaded-file", file_data)
         if should_send_to_llm_context(file.content_type):
             images.append(ImageInput(data=file_data, mime_type=file.content_type))
