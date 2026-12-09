@@ -65,7 +65,9 @@ glass transition (a heat-capacity shift). Distinguish that step from symmetric
 melting endotherms that return to the original baseline, upward crystallization
 exotherms, and gradual baseline drift.
 
-For a glass transition, estimate wide crop bounds [t_low, t_high], not tight
+Thermograms are visually normalized so endothermic features point down, whether
+the raw data has endotherms up or down. For a glass transition, estimate wide
+crop bounds [t_low, t_high], not tight
 onset/endset corners. Place t_low well before downward curvature begins and
 t_high well after the post-transition baseline and any enthalpic-relaxation dip
 have returned to a stable level. Include roughly 20-30% of each baseline in
@@ -92,8 +94,8 @@ def _validate_series(T: np.ndarray, HF: np.ndarray) -> tuple[np.ndarray, np.ndar
     return T, HF
 
 
-def render_dsc_for_agent(T: np.ndarray, HF: np.ndarray) -> str:
-    """Render a DSC curve as a base64-encoded PNG for multimodal inference."""
+def render_dsc_for_agent(T: np.ndarray, HF: np.ndarray, endo_up: bool = False) -> str:
+    """Render a DSC curve as a base64 PNG with endotherms visually pointing down."""
     T, HF = _validate_series(T, HF)
     span = float(np.max(T) - np.min(T))
     major_step = 20.0 if span > 100.0 else 10.0 if span > 50.0 else 5.0
@@ -104,9 +106,11 @@ def render_dsc_for_agent(T: np.ndarray, HF: np.ndarray) -> str:
     axis.plot(T, HF, color="#1f2937", linewidth=1.5)
     axis.set_xlabel("Temperature (°C)")
     axis.set_ylabel("Heat Flow")
-    axis.set_title("Differential Scanning Calorimetry (endothermic down)")
+    axis.set_title("Differential Scanning Calorimetry (endothermic down; orientation normalized)")
     axis.xaxis.set_major_locator(MultipleLocator(major_step))
     axis.xaxis.set_minor_locator(MultipleLocator(major_step / 5.0))
+    if endo_up:
+        axis.invert_yaxis()
     axis.grid(which="major", axis="x", color="#64748b", linewidth=0.8, alpha=0.55)
     axis.grid(which="minor", axis="x", color="#94a3b8", linewidth=0.45, alpha=0.35)
     axis.grid(which="major", axis="y", color="#94a3b8", linewidth=0.5, alpha=0.3)
@@ -119,9 +123,12 @@ def render_dsc_for_agent(T: np.ndarray, HF: np.ndarray) -> str:
 
 
 def detect_tg_bounds_with_agent(
-    T: np.ndarray, HF: np.ndarray, examples: list[FewShotExample]
+    T: np.ndarray,
+    HF: np.ndarray,
+    examples: list[FewShotExample],
+    endo_up: bool = False,
 ) -> TgVisualDetection:
-    """Use a few-shot multimodal Vertex AI model to propose a Tg crop interval."""
+    """Propose Tg bounds with the raw endotherm direction normalized for vision."""
     T, HF = _validate_series(T, HF)
     content: list[str | dict[Any, Any]] = []
     for index, example in enumerate(examples, start=1):
@@ -151,10 +158,17 @@ def detect_tg_bounds_with_agent(
 
     content.extend(
         [
-            {"type": "text", "text": "Determine whether the target has a glass transition."},
+            {
+                "type": "text",
+                "text": (
+                    "Determine whether the target has a glass transition. The raw "
+                    f"endotherm direction is {'up' if endo_up else 'down'}; the image "
+                    "is normalized so endotherms appear down."
+                ),
+            },
             {
                 "type": "image",
-                "base64": render_dsc_for_agent(T, HF),
+                "base64": render_dsc_for_agent(T, HF, endo_up=endo_up),
                 "mime_type": "image/png",
             },
         ]
@@ -286,9 +300,9 @@ def _fit_three_tangents(T_sub: np.ndarray, HF_sub: np.ndarray) -> _ThreeTangentF
 
 
 def compute_tg_from_bounds(
-    T: np.ndarray, HF: np.ndarray, t_low: float, t_high: float
+    T: np.ndarray, HF: np.ndarray, t_low: float, t_high: float, endo_up: bool = False
 ) -> GlassTransition:
-    """Compute Tg using the three-tangent intersection method inside bounds."""
+    """Compute Tg inside bounds, returning heat-flow values in the raw signal sign."""
     T, HF = _validate_series(T, HF)
     if t_low >= t_high:
         raise ValueError("The lower Tg bound must be less than the upper bound.")
@@ -297,6 +311,8 @@ def compute_tg_from_bounds(
     if len(T_sub) < 10:
         raise ValueError("At least 10 data points are required inside the Tg bounds.")
 
+    raw_signal_sign = -1.0 if endo_up else 1.0
+    HF_sub = raw_signal_sign * HF_sub
     fit = _fit_three_tangents(T_sub, HF_sub)
     if np.isclose(fit.m_pre, fit.m_infl) or np.isclose(fit.m_post, fit.m_infl):
         raise ValueError("A baseline is nearly parallel to the inflection tangent.")
@@ -311,25 +327,30 @@ def compute_tg_from_bounds(
         t_onset=t_ons,
         t_endset=t_end,
         t_inflection=fit.t_inflection,
-        hf_pre=float(fit.m_pre * t_ons + fit.b_pre),
-        hf_post=float(fit.m_post * t_end + fit.b_post),
+        hf_pre=float(raw_signal_sign * (fit.m_pre * t_ons + fit.b_pre)),
+        hf_post=float(raw_signal_sign * (fit.m_post * t_end + fit.b_post)),
         t_pre=float(T_sub[fit.i_pre_end]),
         t_post=float(T_sub[fit.i_post_start]),
-        slope=fit.m_infl,
-        intercept=fit.b_infl,
+        slope=raw_signal_sign * fit.m_infl,
+        intercept=raw_signal_sign * fit.b_infl,
     )
 
 
 def analyze_dsc_with_visual_agent(
-    T: np.ndarray, HF: np.ndarray, examples: list[FewShotExample]
+    T: np.ndarray,
+    HF: np.ndarray,
+    examples: list[FewShotExample],
+    endo_up: bool = False,
 ) -> Optional[GlassTransition]:
-    """Propose bounds visually and compute the deterministic three-tangent result."""
-    detection = detect_tg_bounds_with_agent(T, HF, examples)
+    """Analyze Tg while accounting for the raw endotherm direction."""
+    detection = detect_tg_bounds_with_agent(T, HF, examples, endo_up=endo_up)
     if not detection.has_glass_transition:
         return None
     if detection.t_low is None or detection.t_high is None:
         raise ValueError("The visual detector must provide both Tg crop bounds.")
-    return compute_tg_from_bounds(T, HF, detection.t_low, detection.t_high)
+    return compute_tg_from_bounds(
+        T, HF, detection.t_low, detection.t_high, endo_up=endo_up
+    )
 
 
 def default_tg_reference_examples() -> list[FewShotExample]:
