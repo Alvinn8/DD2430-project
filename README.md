@@ -90,11 +90,15 @@ The agent reads DSC data in a standardized CSV format:
 
 | Column | Description |
 |---|---|
-| `time_min` | Time since the start of the experiment (minutes). May be empty |
+| `time_s` | Time since the start of the experiment (seconds). May be empty |
 | `temperature_C` | Temperature (°C) |
 | `heat_flow_mW` | Heat flow (mW) |
 
-Experiment metadata (sample name, heating rate, mass) can be provided in a file with the same name ending in `_metadata.csv`.
+Metadata extracted from the data header or provided by the user is kept in
+per-session memory and is not written to a metadata file or database.
+On upload, the app parses the header first and uses the LLM extractor only for
+critical fields still missing (sample mass, heating rate, or endothermic direction).
+The LLM may copy only values explicitly stated in the header; it does not guess.
 
 ## Team
 
