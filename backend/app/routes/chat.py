@@ -41,7 +41,9 @@ async def save_uploads(
             and Path(file.filename or "").suffix.lower() == ".txt"
         )
         if is_csv or is_dsc_text:
-            session.register_uploaded_file(file.filename or "uploaded-file", file_data)
+            await session.register_uploaded_file(
+                file.filename or "uploaded-file", file_data
+            )
         if should_send_to_llm_context(file.content_type):
             images.append(ImageInput(data=file_data, mime_type=file.content_type))
     return images
