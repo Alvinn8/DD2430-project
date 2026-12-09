@@ -14,7 +14,10 @@ from app.tools.DSCReader import (
     read_standardized_dsc_file,
     read_standardized_dsc_metadata,
 )
-from app.tools.GlassTransitionAnalysis import find_glass_transition
+from app.tools.GlassTransitionAnalysis import (
+    analyze_dsc_with_visual_agent,
+    default_tg_reference_examples,
+)
 from app.tools.MeltingPointAnalysis import find_melting_point
 from app.tools.EnthalpyAnalysis import analyze_enthalpy, plot_enthalpy
 from app.tools.HeatingRate import calculate_heating_rate, plot_heating_rate
@@ -496,9 +499,8 @@ def melting_point_analysis(
     "glass_transition_analysis",
     description=(
         "Perform a glass transition analysis on the currently selected DSC file. "
-        "The glass transition is located as the most pronounced step in heat flow "
-        "with a width of 3 to 15 °C. Horizontal baselines are placed at the levels "
-        "before and after the step, and a tangent is fitted at the inflection point. "
+        "A visual model identifies a wide interval around a permanent downward "
+        "baseline step, then three-tangent intersections determine the transition. "
         "Returns the glass transition temperature Tg (midpoint between onset and "
         "endset), the onset, endset and inflection temperatures, and the baseline "
         "heat flow levels."
@@ -521,11 +523,16 @@ def glass_transition_analysis(runtime: ToolRuntime[SessionContext]) -> str:
     )
 
     try:
-        gt = find_glass_transition(
-            data["temperature_C"].to_numpy(), data["heat_flow_mW"].to_numpy()
+        gt = analyze_dsc_with_visual_agent(
+            data["temperature_C"].to_numpy(),
+            data["heat_flow_mW"].to_numpy(),
+            default_tg_reference_examples(),
         )
-    except (ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
+    except (OSError, ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
         return f"Glass transition analysis failed for '{file_name}': {exc}"
+
+    if gt is None:
+        return f"No glass transition was detected in '{file_name}'."
 
     return (
         f"Glass transition of '{file_name}': Tg = {gt.tg:.2f} °C "

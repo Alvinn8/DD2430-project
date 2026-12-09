@@ -3,9 +3,10 @@ import asyncio
 import base64
 import json
 import tempfile
+from dataclasses import dataclass
 from os import path
 from pathlib import Path
-from typing import AsyncGenerator, List, Optional
+from typing import Any, AsyncGenerator, List, Optional
 import google.genai
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
@@ -99,12 +100,10 @@ def _event(event_type: str, **fields) -> str:
     return json.dumps({"type": event_type, **fields}) + "\n"
 
 
-def _tool_result_event(message: ToolMessage) -> str:
-    """Encode a tool result, splitting its content into text and images."""
+def _tool_result_content(message: ToolMessage) -> tuple[str, list[str]]:
+    """Extract text and image data from a tool result."""
     if isinstance(message.content, str):
-        return _event(
-            "tool_result", id=message.tool_call_id, text=message.content, images=[]
-        )
+        return message.content, []
 
     texts: list[str] = []
     images: list[str] = []
@@ -115,9 +114,83 @@ def _tool_result_event(message: ToolMessage) -> str:
             texts.append(block["text"])
         elif block.get("type") == "image" and "base64" in block:
             images.append(f"data:{block['mime_type']};base64,{block['base64']}")
-    return _event(
-        "tool_result", id=message.tool_call_id, text="\n".join(texts), images=images
+    return "\n".join(texts), images
+
+
+def _tool_result_event(message: ToolMessage) -> str:
+    """Encode a tool result, splitting its content into text and images."""
+    text, images = _tool_result_content(message)
+    return _event("tool_result", id=message.tool_call_id, text=text, images=images)
+
+
+@dataclass
+class _AgentStreamState:
+    """Track a single agent run while forwarding its stream events."""
+
+    messages: list[AnyMessage]
+    seen: int
+    last_tool_message: ToolMessage | None = None
+    assistant_text_after_tool: str = ""
+
+
+def _final_tool_response(state: _AgentStreamState) -> str:
+    """Return final assistant text or tool output if the agent stopped after a tool."""
+    if state.last_tool_message is None or state.assistant_text_after_tool.strip():
+        return ""
+
+    last_tool_index = max(
+        index
+        for index, message in enumerate(state.messages)
+        if isinstance(message, ToolMessage)
     )
+    final_response = next(
+        (
+            message.text
+            for message in reversed(state.messages[last_tool_index + 1 :])
+            if isinstance(message, AIMessage) and not message.tool_calls
+        ),
+        "",
+    )
+    if final_response.strip():
+        return final_response
+    return _tool_result_content(state.last_tool_message)[0]
+
+
+async def _stream_agent_events(
+    agent: Any, state: _AgentStreamState, context: SessionContext
+) -> AsyncGenerator[str, None]:
+    """Forward model and tool events, ensuring a tool result is user-visible."""
+    async for mode, data in agent.astream(
+        {"messages": state.messages},
+        context=context,
+        stream_mode=["messages", "values"],
+    ):
+        if mode == "messages":
+            chunk, _ = data
+            if isinstance(chunk, AIMessage) and chunk.text:
+                if state.last_tool_message is not None:
+                    state.assistant_text_after_tool += chunk.text
+                yield _event("text", text=chunk.text)
+        else:
+            state.messages = data["messages"]
+            for message in state.messages[state.seen :]:
+                if isinstance(message, AIMessage):
+                    for call in message.tool_calls:
+                        yield _event(
+                            "tool_call",
+                            id=call["id"],
+                            name=call["name"],
+                            args=call["args"],
+                        )
+                elif isinstance(message, ToolMessage):
+                    state.last_tool_message = message
+                    state.assistant_text_after_tool = ""
+                    yield _tool_result_event(message)
+            state.seen = len(state.messages)
+
+    final_response = _final_tool_response(state)
+    if final_response:
+        yield _event("text", text=final_response)
 
 
 class LLMSession:
@@ -189,32 +262,7 @@ class LLMSession:
 
         async with self._lock:
             messages = [*self.messages, HumanMessage(content=content)]
-            seen = len(messages)
-
-            # "messages" streams model tokens, "values" gives the full state after each step
-            async for mode, data in agent.astream(
-                {"messages": messages},
-                context=self.context,
-                stream_mode=["messages", "values"],
-            ):
-                if mode == "messages":
-                    chunk, _metadata = data
-                    if isinstance(chunk, AIMessage) and chunk.text:
-                        yield _event("text", text=chunk.text)
-                else:
-                    # Includes the new user message, tool calls, tool results and replies
-                    messages = data["messages"]
-                    for message in messages[seen:]:
-                        if isinstance(message, AIMessage):
-                            for call in message.tool_calls:
-                                yield _event(
-                                    "tool_call",
-                                    id=call["id"],
-                                    name=call["name"],
-                                    args=call["args"],
-                                )
-                        elif isinstance(message, ToolMessage):
-                            yield _tool_result_event(message)
-                    seen = len(messages)
-
-            self.messages = messages
+            state = _AgentStreamState(messages=messages, seen=len(messages))
+            async for event in _stream_agent_events(agent, state, self.context):
+                yield event
+            self.messages = state.messages
