@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { APP_NAME } from "../config";
+import { exportChatToPdf } from "../utils/exportChatToPdf";
+import type { Message } from "../types/chat";
 
-defineProps<{
+const props = defineProps<{
   availableModels: string[];
   selectedModel: string;
+  messages: Message[];
+  isTyping: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -20,6 +24,14 @@ const selectModel = (model: string) => {
 };
 
 const modelLabel = (model: string) => model.split("/").pop() ?? model;
+
+const exportPdf = async () => {
+  try {
+    await exportChatToPdf(props.messages, props.selectedModel);
+  } catch (error) {
+    console.error("Chat PDF export failed:", error);
+  }
+};
 </script>
 
 <template>
@@ -112,26 +124,51 @@ const modelLabel = (model: string) => model.split("/").pop() ?? model;
         </div>
       </div>
 
-      <!-- New chat -->
-      <button
-        type="button"
-        aria-label="New conversation"
-        class="new-chat-button group flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/70 bg-white/35 text-[#7B869A] shadow-[0_5px_15px_rgba(100,120,160,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/55 hover:text-[#4D5870] active:translate-y-0"
-        @click="$emit('newChat')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          class="h-4 w-4 transition-transform duration-300 group-hover:rotate-90"
-          fill="none"
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label="Export chat to PDF"
+          title="Export chat to PDF"
+          :disabled="props.messages.length === 0 || props.isTyping"
+          class="export-pdf-button flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/70 bg-white/35 text-[#7B869A] shadow-[0_5px_15px_rgba(100,120,160,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/55 hover:text-[#4D5870] active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
+          @click="exportPdf"
         >
-          <path
-            d="M12 5v14M5 12h14"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
+          <svg
+            viewBox="0 0 24 24"
+            class="h-4 w-4"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v4h14v-4"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          aria-label="New conversation"
+          class="new-chat-button group flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/70 bg-white/35 text-[#7B869A] shadow-[0_5px_15px_rgba(100,120,160,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/55 hover:text-[#4D5870] active:translate-y-0"
+          @click="$emit('newChat')"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="h-4 w-4 transition-transform duration-300 group-hover:rotate-90"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 5v14M5 12h14"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 </template>

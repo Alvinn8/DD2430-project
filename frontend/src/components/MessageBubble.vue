@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import type { Message } from "../types/chat";
-import MarkdownIt from "markdown-it";
-import markdownItKatex from "@iktakahiro/markdown-it-katex";
-import DOMPurify from "dompurify";
+import { renderMarkdown } from "../utils/renderMarkdown";
 
 // Import KaTeX stylesheet so the math renders beautifully
 import "katex/dist/katex.min.css";
@@ -64,42 +62,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKeydown);
 });
 
-// 1. Initialize the Markdown parser with the KaTeX plugin
-const md = new MarkdownIt({
-  breaks: true, // Converts \n to <br> to respect chat message line breaks
-  linkify: true, // Automatically converts URLs into clickable links
-}).use(markdownItKatex);
-
-// 2. Parse and sanitize the content dynamically
-const parsedContent = computed(() => {
-  // Parse markdown and LaTeX to raw HTML
-  const rawHtml = md.render(props.message.text);
-
-  // Sanitize the HTML to prevent XSS.
-  // We explicitly allow the classes and tags KaTeX uses to draw equations.
-  return DOMPurify.sanitize(rawHtml, {
-    ADD_TAGS: [
-      "math",
-      "annotation",
-      "semantics",
-      "mrow",
-      "mi",
-      "mo",
-      "mn",
-      "msup",
-      "msubsup",
-      "mfrac",
-      "msqrt",
-      "mstyle",
-      "merror",
-      "mpadded",
-      "mphantom",
-      "maligngroup",
-      "malignmark",
-    ],
-    ADD_ATTR: ["display", "mathvariant", "href", "class"],
-  });
-});
+const parsedContent = computed(() => renderMarkdown(props.message.text));
 </script>
 
 <template>

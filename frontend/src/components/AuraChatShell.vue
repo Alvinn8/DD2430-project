@@ -112,6 +112,8 @@ const clearChat = () => {
           <ChatHeader
             :available-models="props.availableModels"
             :selected-model="props.selectedModel"
+            :messages="props.messages"
+            :is-typing="props.isTyping"
             @update:selected-model="emit('update:selectedModel', $event)"
             @new-chat="clearChat"
           />
@@ -198,12 +200,14 @@ const clearChat = () => {
 .dark textarea { color: #D7E1F4; }
 .dark textarea::placeholder { color: #7789AA; }
 .dark .attach-button,
-.dark .new-chat-button {
+.dark .new-chat-button,
+.dark .export-pdf-button {
   color: #AFC4E8;
   border-color: rgba(182, 207, 250, 0.28);
 }
 .dark .attach-button:hover,
-.dark .new-chat-button:hover {
+.dark .new-chat-button:hover,
+.dark .export-pdf-button:hover {
   color: #E1EBFF;
   background-color: rgba(99, 128, 184, 0.35);
 }
