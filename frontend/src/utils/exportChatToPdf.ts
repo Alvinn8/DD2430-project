@@ -39,26 +39,14 @@ const renderImage = (source: string, alt: string): string => {
 const renderMessage = (message: Message): string => {
   const toolImages = (message.tools ?? [])
     .flatMap((tool) => tool.images ?? [])
-    .map((image, index) => renderImage(image, `Image from tool ${index + 1}`))
-    .join("");
-  const attachments = (message.attachments ?? [])
-    .map((attachment) => {
-      const preview = attachment.previewUrl
-        ? renderImage(attachment.previewUrl, attachment.name)
-        : "";
-      return `<li>${preview}<span>${escapeHtml(attachment.name)}</span></li>`;
-    })
-    .join("");
-  const tools = (message.tools ?? [])
-    .map((tool) => {
-      const args = JSON.stringify(tool.args, null, 2);
-      return `<section class="tool-card">
-        <h3>${escapeHtml(tool.name)}</h3>
-        ${args && Object.keys(tool.args).length ? `<pre>${escapeHtml(args)}</pre>` : ""}
-        <pre>${escapeHtml(tool.result ?? "Running…")}</pre>
-      </section>`;
-    })
-    .join("");
+    .map((image, index) => renderImage(image, `Plot ${index + 1}`));
+  const attachmentImages = (message.attachments ?? [])
+    .flatMap((attachment) =>
+      attachment.previewUrl
+        ? [renderImage(attachment.previewUrl, attachment.name)]
+        : [],
+    );
+  const images = [...toolImages, ...attachmentImages].join("");
 
   return `<article class="message">
     <header class="message-heading">
@@ -66,9 +54,7 @@ const renderMessage = (message: Message): string => {
       <time>${escapeHtml(formatTimestamp(message.timestamp))}</time>
     </header>
     ${message.text ? `<div class="markdown-body">${renderMarkdown(message.text)}</div>` : ""}
-    ${tools ? `<section class="tools"><h2>Tools used (${message.tools?.length ?? 0})</h2>${tools}</section>` : ""}
-    ${toolImages ? `<div class="images">${toolImages}</div>` : ""}
-    ${attachments ? `<ul class="attachments">${attachments}</ul>` : ""}
+    ${images ? `<div class="images">${images}</div>` : ""}
   </article>`;
 };
 
@@ -122,7 +108,7 @@ export const exportChatToPdf = async (
         <title>${escapeHtml(APP_NAME)} chat export</title>
         <link id="katex-stylesheet" rel="stylesheet" href="${escapeHtml(stylesheetHref)}">
         <style>
-          @page { size: auto; margin: 18mm 16mm; }
+          @page { size: auto; margin: 12mm 14mm; }
           * { box-sizing: border-box; }
           body {
             margin: 0;
@@ -145,12 +131,14 @@ export const exportChatToPdf = async (
             border: 1px solid #dce3ed;
             border-radius: 12px;
             background: #fff;
-            break-inside: avoid;
-            page-break-inside: avoid;
+            break-inside: auto;
+            page-break-inside: auto;
+            -webkit-box-decoration-break: clone;
+            box-decoration-break: clone;
           }
-          .message-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 9px; color: #26344b; }
+          .message-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 9px; color: #26344b; break-inside: avoid; page-break-inside: avoid; }
           .message-heading time { color: #66748a; font-size: 11px; }
-          .markdown-body { overflow-wrap: anywhere; color: #1f2937; }
+          .markdown-body { overflow-wrap: anywhere; color: #1f2937; orphans: 2; widows: 2; }
           .markdown-body > :first-child { margin-top: 0; }
           .markdown-body > :last-child { margin-bottom: 0; }
           .markdown-body p { margin: 0 0 10px; }
@@ -160,7 +148,7 @@ export const exportChatToPdf = async (
           .markdown-body ul { list-style: disc; }
           .markdown-body ol { list-style: decimal; }
           .markdown-body a { color: #2457a6; text-decoration: underline; }
-          .markdown-body code, .tool-card pre {
+          .markdown-body code {
             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
           }
           .markdown-body code:not(.language-math) {
@@ -170,7 +158,7 @@ export const exportChatToPdf = async (
             color: #243248;
             font-size: .9em;
           }
-          .markdown-body pre, .tool-card pre {
+          .markdown-body pre {
             max-width: 100%;
             overflow-wrap: anywhere;
             white-space: pre-wrap;
@@ -180,25 +168,18 @@ export const exportChatToPdf = async (
             border-radius: 8px;
             background: #f3f5f8;
             color: #1f2937;
-            break-inside: avoid;
-            page-break-inside: avoid;
+            break-inside: auto;
+            page-break-inside: auto;
           }
           .markdown-body pre code { padding: 0; background: transparent; }
           .markdown-body blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #cbd5e1; color: #475569; }
           .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
-          .tools { margin-top: 14px; }
-          .tools > h2 { margin: 0 0 8px; color: #52627e; font-size: 12px; }
-          .tool-card { break-inside: avoid; page-break-inside: avoid; }
-          .tool-card h3 { margin: 6px 0; color: #334155; font-size: 12px; }
-          .tool-card pre { margin: 5px 0; font-size: 10px; }
           .images { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
           .content-image { display: block; max-width: 100%; max-height: 420px; object-fit: contain; border: 1px solid #dce3ed; border-radius: 8px; break-inside: avoid; page-break-inside: avoid; }
-          .attachments { margin: 12px 0 0; padding: 0; list-style: none; }
-          .attachments li { display: flex; align-items: center; gap: 8px; margin: 5px 0; color: #475569; font-size: 11px; break-inside: avoid; }
-          .attachments .content-image { max-width: 120px; max-height: 80px; }
           @media print {
             a { color: #2457a6; }
-            .message, .tool-card, .content-image { break-inside: avoid; }
+            .message, .markdown-body pre { break-inside: auto; }
+            .content-image { break-inside: avoid; }
           }
         </style>
       </head>
