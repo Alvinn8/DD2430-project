@@ -1,27 +1,10 @@
 <script setup lang="ts">
-import { ref } from "vue";
-
-type SettingsTab = "general" | "knowledge" | "inspect" | "execution";
-
 defineProps<{ darkMode: boolean }>();
 
 const emit = defineEmits<{
   close: [];
   "update:darkMode": [value: boolean];
 }>();
-
-const activeTab = ref<SettingsTab>("general");
-const tabs: Array<{ id: SettingsTab; label: string }> = [
-  { id: "general", label: "General" },
-  { id: "knowledge", label: "Knowledge agent" },
-  { id: "inspect", label: "Inspect agent" },
-  { id: "execution", label: "Execution agent" },
-];
-const tabDescription: Record<Exclude<SettingsTab, "general">, string> = {
-  knowledge: "The knowledge agent will manage background information and source context.",
-  inspect: "The inspect agent will review data quality, structure, and analysis details.",
-  execution: "The execution agent will coordinate analysis tools and perform requested actions.",
-};
 </script>
 
 <template>
@@ -42,15 +25,11 @@ const tabDescription: Record<Exclude<SettingsTab, "general">, string> = {
           <h2 id="settings-title" class="mt-1 text-[15px] font-medium text-[#3D4962]">Settings</h2>
         </div>
         <button
-          v-for="tab in tabs"
-          :key="tab.id"
           type="button"
-          class="settings-tab mb-1 w-full rounded-xl px-3 py-2.5 text-left text-[11px] transition"
-          :class="activeTab === tab.id ? 'bg-white/75 font-medium text-[#5B73AA] shadow-sm' : 'text-[#7F8CA4] hover:bg-white/45'"
-          :aria-current="activeTab === tab.id ? 'page' : undefined"
-          @click="activeTab = tab.id"
+          class="settings-tab mb-1 w-full rounded-xl bg-white/75 px-3 py-2.5 text-left text-[11px] font-medium text-[#5B73AA] shadow-sm transition"
+          aria-current="page"
         >
-          {{ tab.label }}
+          General
         </button>
       </nav>
 
@@ -58,16 +37,16 @@ const tabDescription: Record<Exclude<SettingsTab, "general">, string> = {
         <div class="flex items-start justify-between gap-4">
           <div>
             <p class="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#91A0BA]">
-              {{ tabs.find((tab) => tab.id === activeTab)?.label }}
+              General
             </p>
             <h3 class="mt-1 text-[20px] font-medium tracking-tight text-[#35415A]">
-              {{ activeTab === "general" ? "General settings" : "Behaviour prompt" }}
+              General settings
             </h3>
           </div>
           <button type="button" aria-label="Close settings" class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/50 text-lg text-[#7F8CA4] hover:bg-white/80" @click="emit('close')">×</button>
         </div>
 
-        <div v-if="activeTab === 'general'" class="mt-8">
+        <div class="mt-8">
           <div class="flex items-center justify-between rounded-2xl border border-white/70 bg-white/40 p-4">
             <div>
               <p class="text-[12px] font-medium text-[#52627E]">Appearance</p>
@@ -79,12 +58,6 @@ const tabDescription: Record<Exclude<SettingsTab, "general">, string> = {
             </div>
           </div>
           <div class="mt-3 rounded-2xl border border-dashed border-white/75 bg-white/20 p-4 text-[11px] text-[#8A96AA]">More general settings are coming soon.</div>
-        </div>
-
-        <div v-else class="mt-8 rounded-2xl border border-dashed border-white/75 bg-white/25 p-5">
-          <p class="text-[12px] font-medium text-[#52627E]">{{ tabs.find((tab) => tab.id === activeTab)?.label }} behaviour</p>
-          <p class="mt-2 text-[11px] leading-5 text-[#8A96AA]">{{ tabDescription[activeTab as Exclude<SettingsTab, "general">] }}</p>
-          <p class="mt-5 rounded-xl bg-white/35 px-3 py-2.5 text-[10px] uppercase tracking-[0.08em] text-[#A0AABD]">Prompt editing coming soon</p>
         </div>
       </div>
     </section>
