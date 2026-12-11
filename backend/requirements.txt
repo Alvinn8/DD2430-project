@@ -42,6 +42,7 @@ kiwisolver==1.5.1
 langchain==1.4.6
 langchain-core==1.6.12
 langchain-google-genai==4.4.2
+langchain-google-vertexai==3.2.4
 langchain-protocol==0.0.19
 langgraph==1.2.16
 langgraph-checkpoint==4.3.0

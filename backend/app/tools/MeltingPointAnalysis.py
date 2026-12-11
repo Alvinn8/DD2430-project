@@ -7,19 +7,24 @@ import numpy as np
 from scipy.signal import savgol_filter
 
 
-def find_break_points(data, smoothing_window=11) -> tuple[int, int, int, int]:
+def find_break_points(  # pylint: disable=too-many-locals
+    data, smoothing_window=11, endo_up: bool = False
+) -> tuple[int, int, int, int]:
     """
-    Find the start and end indices of the plateau and rapid decline regions in DSC data.
+    Find plateau and event-edge indices, normalizing the endotherm direction.
     Arguments:
     - data: DataFrame containing 'Temperature' and 'HeatFlow' columns.
     - smoothing_window: Window length for Savitzky-Golay filter (must be odd).
+    - endo_up: Whether endothermic events point up in the raw signal.
     Returns:
     - start_plateau_index: Index where the plateau starts.
     - end_of_plateau_index: Index where the plateau ends.
     - start_decline_index: Index where the rapid decline starts.
     - valley_min_idx: Index of the minimum heat flow (valley).
     """
-    data = data.sort_values("Temperature").reset_index(drop=True)
+    data = data.sort_values("Temperature").reset_index(drop=True).copy()
+    if endo_up:
+        data["HeatFlow"] = -data["HeatFlow"]
 
     valley_min_idx = data["HeatFlow"].idxmin()
     peak_max_idx = data["HeatFlow"].idxmax()
@@ -156,7 +161,7 @@ def plot_dsc_data(
         data.loc[decline_region[0] : decline_region[1], "HeatFlow"],
         color="red",
         linewidth=3,
-        label="Rapid Decline Region",
+        label="Event Edge Region",
     )
     plt.scatter(
         intersection_point[0],
@@ -177,18 +182,20 @@ def plot_dsc_data(
     plt.show()
 
 
-def find_melting_point(data, smoothing_window=11):
+def find_melting_point(  # pylint: disable=too-many-locals
+    data, smoothing_window=11, endo_up: bool = False
+):
     """
-    Find the melting point of DSC data as the intersection of the baseline fit
-    over the plateau region and the line fit over the rapid decline region.
+    Find the melting point as the intersection of the baseline and steep event edge.
     Arguments:
     - data: DataFrame containing 'Temperature' and 'HeatFlow' columns.
     - smoothing_window: Window length for Savitzky-Golay filter (must be odd).
+    - endo_up: Whether endothermic events point up in the raw signal.
     Returns:
     - dict with the melting point, the regions and the fitted lines.
     """
     start_plateau_index, end_of_plateau_index, start_decline_index, valley_min_idx = (
-        find_break_points(data, smoothing_window)
+        find_break_points(data, smoothing_window, endo_up=endo_up)
     )
 
     rapid_decline_df = data.loc[start_decline_index:valley_min_idx].copy()
@@ -215,14 +222,17 @@ def find_melting_point(data, smoothing_window=11):
     }
 
 
-def analyze_dsc_data(data, smoothing_window=11):
+def analyze_dsc_data(  # pylint: disable=too-many-locals
+    data, smoothing_window=11, endo_up: bool = False
+):
     """
     Analyze DSC data to find the melting point and plot the results.
     Arguments:
     - data: DataFrame containing 'Temperature' and 'HeatFlow' columns.
     - smoothing_window: Window length for Savitzky-Golay filter (must be odd).
+    - endo_up: Whether endothermic events point up in the raw signal.
     """
-    result = find_melting_point(data, smoothing_window)
+    result = find_melting_point(data, smoothing_window, endo_up=endo_up)
     x_int, y_int = result["melting_point"]
     start_plateau_index, end_of_plateau_index = result["plateau_region"]
     start_decline_index, valley_min_idx = result["decline_region"]
