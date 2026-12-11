@@ -14,7 +14,10 @@ from app.tools.DSCReader import (
     read_standardized_dsc_file,
     read_standardized_dsc_metadata,
 )
-from app.tools.GlassTransitionAnalysis import find_glass_transition
+from app.tools.GlassTransitionAnalysis import (
+    analyze_dsc_with_visual_agent,
+    default_tg_reference_examples,
+)
 from app.tools.MeltingPointAnalysis import find_melting_point
 from app.tools.EnthalpyAnalysis import analyze_enthalpy, plot_enthalpy
 from app.tools.HeatingRate import calculate_heating_rate, plot_heating_rate
@@ -445,14 +448,14 @@ def min_value_in_range(
     "melting_point_analysis",
     description=(
         "Perform a melting point analysis on the currently selected DSC file. "
-        "The melting point is found as the intersection of a baseline fitted to "
-        "the plateau before the melting peak and a line fitted to the rapid "
-        "decline into the peak. Returns the melting point temperature and heat "
-        "flow, together with the temperature ranges used for the fits."
+        "Set endo_up from the user's confirmed convention. The signal is "
+        "normalized for peak detection, while reported heat-flow values retain "
+        "the raw sign. Returns the melting point and fitted baseline/event-edge "
+        "ranges."
     ),
 )
 def melting_point_analysis(
-    runtime: ToolRuntime[SessionContext], smoothing_window: int = 11
+    runtime: ToolRuntime[SessionContext], endo_up: bool, smoothing_window: int = 11
 ) -> str:
     file_name = runtime.context.current_dsc_file
     if file_name is None:
@@ -473,7 +476,7 @@ def melting_point_analysis(
     )
 
     try:
-        result = find_melting_point(data, smoothing_window)
+        result = find_melting_point(data, smoothing_window, endo_up=endo_up)
     except (ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
         return f"Melting point analysis failed for '{file_name}': {exc}"
 
@@ -487,7 +490,7 @@ def melting_point_analysis(
         f"(heat flow {melting_heat_flow:.4f} mW). "
         f"Baseline fitted over {temperature[plateau_start]:.2f} to "
         f"{temperature[plateau_end]:.2f} °C, slope {result['baseline_fit'][0]:.4f} mW/°C. "
-        f"Decline fitted over {temperature[decline_start]:.2f} to "
+        f"Event edge fitted over {temperature[decline_start]:.2f} to "
         f"{temperature[decline_end]:.2f} °C, slope {result['decline_fit'][0]:.4f} mW/°C."
     )
 
@@ -496,15 +499,17 @@ def melting_point_analysis(
     "glass_transition_analysis",
     description=(
         "Perform a glass transition analysis on the currently selected DSC file. "
-        "The glass transition is located as the most pronounced step in heat flow "
-        "with a width of 3 to 15 °C. Horizontal baselines are placed at the levels "
-        "before and after the step, and a tangent is fitted at the inflection point. "
+        "Set endo_up from the user's confirmed convention. The visual model "
+        "normalizes the plot so endotherms point down, and the solver accounts "
+        "for the corresponding raw heat-flow sign. "
         "Returns the glass transition temperature Tg (midpoint between onset and "
         "endset), the onset, endset and inflection temperatures, and the baseline "
         "heat flow levels."
     ),
 )
-def glass_transition_analysis(runtime: ToolRuntime[SessionContext]) -> str:
+def glass_transition_analysis(
+    runtime: ToolRuntime[SessionContext], endo_up: bool
+) -> str:
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
@@ -521,11 +526,17 @@ def glass_transition_analysis(runtime: ToolRuntime[SessionContext]) -> str:
     )
 
     try:
-        gt = find_glass_transition(
-            data["temperature_C"].to_numpy(), data["heat_flow_mW"].to_numpy()
+        gt = analyze_dsc_with_visual_agent(
+            data["temperature_C"].to_numpy(),
+            data["heat_flow_mW"].to_numpy(),
+            default_tg_reference_examples(),
+            endo_up=endo_up,
         )
-    except (ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
+    except (OSError, ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
         return f"Glass transition analysis failed for '{file_name}': {exc}"
+
+    if gt is None:
+        return f"No glass transition was detected in '{file_name}'."
 
     return (
         f"Glass transition of '{file_name}': Tg = {gt.tg:.2f} °C "

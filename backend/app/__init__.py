@@ -4,7 +4,6 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import settings
 from app.routes import health
-from app.routes import chat
 
 
 def create_app() -> FastAPI:
@@ -49,6 +48,7 @@ def _configure_middleware(app: FastAPI) -> None:
 
 def _configure_routes(app: FastAPI) -> None:
     """Register all route handlers"""
+    from app.routes import chat  # pylint: disable=import-outside-toplevel
 
     # Health check routes
     app.include_router(health.router)
