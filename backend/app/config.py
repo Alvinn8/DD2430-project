@@ -39,10 +39,9 @@ class Settings(BaseSettings):
     # google_genai, openai, anthropic, ollama, azure_openai, bedrock_converse.
     # Providers need their package installed (langchain-<provider>).
     LLM_PROVIDER: str = "google_genai"
-    # Chat agent and header metadata extraction.
+    # The model to use. Must support tool calling and image input (plots are sent to
+    # the model as images).
     DEFAULT_MODEL: str = "gemini-2.5-flash"
-    # Glass transition detection; must accept image input.
-    VISION_MODEL: str = "gemini-2.5-pro"
     # Models offered in the UI. Empty: ask Google for its list, or offer only
     # DEFAULT_MODEL for other providers.
     LLM_MODELS: List[str] = []

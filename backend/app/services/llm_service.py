@@ -304,9 +304,11 @@ class LLMSession:
                     }
                 )
 
-        agent = self._service.get_agent(model if model else settings.DEFAULT_MODEL)
+        model = model or settings.DEFAULT_MODEL
+        agent = self._service.get_agent(model)
 
         async with self._lock:
+            self.context.model = model
             messages = [*self.messages, HumanMessage(content=content)]
             state = _AgentStreamState(messages=messages, seen=len(messages))
             async for event in _stream_agent_events(agent, state, self.context):

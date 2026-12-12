@@ -25,6 +25,10 @@ SMOOTH_WINDOW_C = 1.5
 TANGENT_HALF_WIDTH_C = 1.0
 
 
+class VisionModelError(RuntimeError):
+    """The model could not be reached or could not read the plot image."""
+
+
 class TgVisualDetection(BaseModel):
     """Structured visual decision and crop bounds returned by the vision model."""
 
@@ -80,7 +84,9 @@ def _validate_series(T: np.ndarray, HF: np.ndarray) -> tuple[np.ndarray, np.ndar
     T = np.asarray(T, dtype=float)
     HF = np.asarray(HF, dtype=float)
     if T.ndim != 1 or HF.ndim != 1 or len(T) != len(HF):
-        raise ValueError("Temperature and heat-flow arrays must be one-dimensional and equal length.")
+        raise ValueError(
+            "Temperature and heat-flow arrays must be one-dimensional and equal length."
+        )
     if len(T) < 2 or not np.all(np.isfinite(T)) or not np.all(np.isfinite(HF)):
         raise ValueError("Temperature and heat-flow arrays must contain finite values.")
     temperature_steps = np.diff(T)
@@ -106,7 +112,9 @@ def render_dsc_for_agent(T: np.ndarray, HF: np.ndarray, endo_up: bool = False) -
     axis.plot(T, HF, color="#1f2937", linewidth=1.5)
     axis.set_xlabel("Temperature (°C)")
     axis.set_ylabel("Heat Flow")
-    axis.set_title("Differential Scanning Calorimetry (endothermic down; orientation normalized)")
+    axis.set_title(
+        "Differential Scanning Calorimetry (endothermic down; orientation normalized)"
+    )
     axis.xaxis.set_major_locator(MultipleLocator(major_step))
     axis.xaxis.set_minor_locator(MultipleLocator(major_step / 5.0))
     if endo_up:
@@ -127,6 +135,7 @@ def detect_tg_bounds_with_agent(
     HF: np.ndarray,
     examples: list[FewShotExample],
     endo_up: bool = False,
+    model: str | None = None,
 ) -> TgVisualDetection:
     """Propose Tg bounds with the raw endotherm direction normalized for vision."""
     T, HF = _validate_series(T, HF)
@@ -173,16 +182,25 @@ def detect_tg_bounds_with_agent(
             },
         ]
     )
-    model = get_chat_model(settings.VISION_MODEL, temperature=0.0)
-    detector = model.with_structured_output(TgVisualDetection)
-    detection = detector.invoke(
-        [
-            SystemMessage(content=SYSTEM_INSTRUCTIONS),
-            HumanMessage(content=content),
-        ]
-    )
-    if not isinstance(detection, TgVisualDetection):
-        detection = TgVisualDetection.model_validate(detection)
+    model_name = model or settings.DEFAULT_MODEL
+    try:
+        detector = get_chat_model(model_name, temperature=0.0).with_structured_output(
+            TgVisualDetection
+        )
+        detection = detector.invoke(
+            [
+                SystemMessage(content=SYSTEM_INSTRUCTIONS),
+                HumanMessage(content=content),
+            ]
+        )
+        if not isinstance(detection, TgVisualDetection):
+            detection = TgVisualDetection.model_validate(detection)
+    # Errors differ by provider: missing package, auth, network, a model that does
+    # not accept images, or output that does not match the schema.
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        raise VisionModelError(
+            f"The model '{model_name}' could not analyze the plot: {exc}"
+        ) from exc
 
     if detection.has_glass_transition:
         if detection.t_low is None or detection.t_high is None:
@@ -237,7 +255,9 @@ def _fit_inflection_tangent(
 ) -> tuple[np.ndarray, int, float, float, float]:
     """Smooth data, locate the inflection, and fit its local tangent."""
     window = _odd_window(SMOOTH_WINDOW_C, T_sub)
-    HFs = np.asarray(savgol_filter(HF_sub, window_length=window, polyorder=3), dtype=float)
+    HFs = np.asarray(
+        savgol_filter(HF_sub, window_length=window, polyorder=3), dtype=float
+    )
     dHF = np.gradient(HFs, T_sub)
     edge = int(0.15 * len(T_sub))
     i_infl = edge + int(np.argmin(dHF[edge : len(T_sub) - edge]))
@@ -336,9 +356,12 @@ def analyze_dsc_with_visual_agent(
     HF: np.ndarray,
     examples: list[FewShotExample],
     endo_up: bool = False,
+    model: str | None = None,
 ) -> Optional[GlassTransition]:
     """Analyze Tg while accounting for the raw endotherm direction."""
-    detection = detect_tg_bounds_with_agent(T, HF, examples, endo_up=endo_up)
+    detection = detect_tg_bounds_with_agent(
+        T, HF, examples, endo_up=endo_up, model=model
+    )
     if not detection.has_glass_transition:
         return None
     if detection.t_low is None or detection.t_high is None:

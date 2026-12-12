@@ -13,6 +13,7 @@ from langchain.tools import tool, ToolRuntime
 from matplotlib.figure import Figure
 from app.tools.DSCReader import read_standardized_dsc_file
 from app.tools.GlassTransitionAnalysis import (
+    VisionModelError,
     analyze_dsc_with_visual_agent,
     default_tg_reference_examples,
 )
@@ -40,6 +41,8 @@ class SessionContext:
     current_dsc_file: str | None = None
     dsc_files_available: list[str] = field(default_factory=list)
     metadata_by_file: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Model the user chose for the current message; tools that call a model use it
+    model: str | None = None
 
     def dsc_file_path(self, file_name: str) -> str:
         """Construct the full path of an uploaded DSC file from its name."""
@@ -702,7 +705,7 @@ def melting_point_analysis(
         "heat flow levels."
     ),
 )
-def glass_transition_analysis(
+def glass_transition_analysis(  # pylint: disable=too-many-return-statements
     runtime: ToolRuntime[SessionContext], endo_up: bool
 ) -> str:
     file_name = runtime.context.current_dsc_file
@@ -732,9 +735,16 @@ def glass_transition_analysis(
             data["heat_flow_mW"].to_numpy(),
             default_tg_reference_examples(),
             endo_up=endo_up,
+            model=runtime.context.model,
         )
     except (OSError, ValueError, TypeError, IndexError, np.linalg.LinAlgError) as exc:
         return f"Glass transition analysis failed for '{file_name}': {exc}"
+    except VisionModelError as exc:
+        return (
+            f"Glass transition analysis is not available: {exc} Tell the user that "
+            "the selected model must accept images. Do not "
+            "estimate Tg yourself."
+        )
 
     if gt is None:
         return f"No glass transition was detected in '{file_name}'."

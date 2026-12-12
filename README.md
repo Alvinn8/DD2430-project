@@ -86,13 +86,13 @@ the machine:
 
    ```env
    LLM_PROVIDER=ollama
-   DEFAULT_MODEL=qwen2.5:14b
-   VISION_MODEL=qwen2.5vl:7b
+   DEFAULT_MODEL=qwen3-vl:8b
    LLM_BASE_URL=http://host.docker.internal:11434
    ```
 
-The chat model must support tool calling, and `VISION_MODEL` must accept images
-(it is used for glass transition detection). The Google Cloud key is then not needed.
+The model must support both tool calling and image input. Check that the model's page lists
+both "tools" and "vision" before choosing it. With a non-Google provider, the Google
+Cloud key is not needed.
 
 ### Manual analysis app (optional)
 
