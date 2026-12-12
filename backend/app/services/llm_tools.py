@@ -12,7 +12,6 @@ import pandas as pd
 from langchain.tools import tool, ToolRuntime
 from matplotlib.figure import Figure
 from app.tools.DSCReader import read_standardized_dsc_file
-from app.tools.DSCReader import read_standardized_dsc_file
 from app.tools.GlassTransitionAnalysis import (
     analyze_dsc_with_visual_agent,
     default_tg_reference_examples,
