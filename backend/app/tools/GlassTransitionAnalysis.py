@@ -10,7 +10,6 @@ from typing import Any, NamedTuple, Optional
 
 import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_google_vertexai import ChatVertexAI
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -20,6 +19,7 @@ from scipy.signal import savgol_filter
 
 from app.config import settings
 from app.models import GlassTransition
+from app.services.llm_provider import get_chat_model
 
 SMOOTH_WINDOW_C = 1.5
 TANGENT_HALF_WIDTH_C = 1.0
@@ -173,12 +173,7 @@ def detect_tg_bounds_with_agent(
             },
         ]
     )
-    model = ChatVertexAI(
-        model="gemini-2.5-pro",
-        temperature=0.0,
-        project=settings.GCP_PROJECT_ID or None,
-        location=settings.GCP_LOCATION,
-    )
+    model = get_chat_model(settings.VISION_MODEL, temperature=0.0)
     detector = model.with_structured_output(TgVisualDetection)
     detection = detector.invoke(
         [

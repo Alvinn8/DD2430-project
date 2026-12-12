@@ -1,17 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from decimal import Decimal
 from typing import Literal, Optional
 
-from google.auth.exceptions import GoogleAuthError
-import google.genai
-from google.genai.errors import APIError
-from google.genai import types
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
-from app.config import settings
+from app.services.llm_provider import get_chat_model
 
 log = logging.getLogger(__name__)
 
@@ -49,22 +44,16 @@ def _blank(header_text: str) -> bool:
     return len(header_text.strip()) < 20
 
 
-def _call_model(header_text: str) -> LLMHeaderFields:
-    client = google.genai.Client(
-        vertexai=True, project=settings.GCP_PROJECT_ID, location=settings.GCP_LOCATION
+async def _call_model(header_text: str) -> LLMHeaderFields:
+    extractor = get_chat_model(temperature=0).with_structured_output(LLMHeaderFields)
+    response = await extractor.ainvoke(
+        PROMPT.format(header=header_text[:MAX_HEADER_CHARS])
     )
-    response = client.models.generate_content(
-        model=settings.DEFAULT_MODEL,
-        contents=PROMPT.format(header=header_text[:MAX_HEADER_CHARS]),
-        config=types.GenerateContentConfig(
-            temperature=0,
-            response_mime_type="application/json",
-            response_schema=LLMHeaderFields,
-        ),
-    )
-    if response is None or not response.text:
+    if response is None:
         raise RuntimeError("LLM returned no response")
-    return LLMHeaderFields.model_validate_json(response.text)
+    if isinstance(response, LLMHeaderFields):
+        return response
+    return LLMHeaderFields.model_validate(response)
 
 
 async def extract_missing_with_llm(header_text: str, missing: list[str]) -> dict:
@@ -76,15 +65,10 @@ async def extract_missing_with_llm(header_text: str, missing: list[str]) -> dict
     if not missing or _blank(header_text):
         return {}
     try:
-        fields = await asyncio.to_thread(_call_model, header_text)
-    except (
-        APIError,
-        GoogleAuthError,
-        ValidationError,
-        RuntimeError,
-        ValueError,
-        OSError,
-    ):
+        fields = await _call_model(header_text)
+    # Errors differ by provider (auth, network, timeouts, invalid output). Any of
+    # them only means the header could not be read, so the upload goes on.
+    except Exception:  # pylint: disable=broad-exception-caught
         log.exception("LLM header extraction failed")
         return {}
 
