@@ -44,8 +44,10 @@ def _blank(header_text: str) -> bool:
     return len(header_text.strip()) < 20
 
 
-async def _call_model(header_text: str) -> LLMHeaderFields:
-    extractor = get_chat_model(temperature=0).with_structured_output(LLMHeaderFields)
+async def _call_model(header_text: str, model: str | None) -> LLMHeaderFields:
+    extractor = get_chat_model(model, temperature=0).with_structured_output(
+        LLMHeaderFields
+    )
     response = await extractor.ainvoke(
         PROMPT.format(header=header_text[:MAX_HEADER_CHARS])
     )
@@ -56,7 +58,9 @@ async def _call_model(header_text: str) -> LLMHeaderFields:
     return LLMHeaderFields.model_validate(response)
 
 
-async def extract_missing_with_llm(header_text: str, missing: list[str]) -> dict:
+async def extract_missing_with_llm(
+    header_text: str, missing: list[str], model: str | None = None
+) -> dict:
     """Return values for fields in ``missing`` only, or {} when nothing can be found.
 
     ``missing`` contains names from ``CRITICAL_HEADER_FIELDS``. A model failure is
@@ -65,7 +69,7 @@ async def extract_missing_with_llm(header_text: str, missing: list[str]) -> dict
     if not missing or _blank(header_text):
         return {}
     try:
-        fields = await _call_model(header_text)
+        fields = await _call_model(header_text, model)
     # Errors differ by provider (auth, network, timeouts, invalid output). Any of
     # them only means the header could not be read, so the upload goes on.
     except Exception:  # pylint: disable=broad-exception-caught

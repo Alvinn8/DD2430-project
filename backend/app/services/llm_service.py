@@ -65,9 +65,7 @@ def _missing_critical_header_fields(metadata: dict[str, Any]) -> list[str]:
     return [field for field in CRITICAL_HEADER_FIELDS if field in missing]
 
 
-def _merge_llm_header_fields(
-    metadata: dict[str, Any], fields: dict[str, Any]
-) -> None:
+def _merge_llm_header_fields(metadata: dict[str, Any], fields: dict[str, Any]) -> None:
     mass_value = fields.get("sample_mass_value")
     mass_unit = fields.get("sample_mass_unit")
     if mass_value is not None and mass_unit is not None:
@@ -234,7 +232,9 @@ class LLMSession:
         self.messages: list[AnyMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
         self._lock = asyncio.Lock()
 
-    async def register_uploaded_file(self, filename: str, data: bytes) -> str:
+    async def register_uploaded_file(
+        self, filename: str, data: bytes, model: str | None = None
+    ) -> str:
         """Persist an uploaded file and make it available to the analysis tools."""
         safe_name = Path(filename).name or "uploaded-file"
         if safe_name.endswith("_metadata.csv"):
@@ -262,7 +262,9 @@ class LLMSession:
         extracted.update(self.context.metadata_by_file.get(destination.name, {}))
         missing = _missing_critical_header_fields(extracted)
         if missing:
-            llm_fields = await extract_missing_with_llm(header_text, missing)
+            llm_fields = await extract_missing_with_llm(
+                header_text, missing, model=model
+            )
             _merge_llm_header_fields(extracted, llm_fields)
         self.context.metadata_by_file[destination.name] = extracted
         self.context.dsc_files_available.append(destination.name)

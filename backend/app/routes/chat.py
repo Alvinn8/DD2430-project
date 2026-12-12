@@ -21,11 +21,12 @@ def should_send_to_llm_context(mime_type: str) -> bool:
 
 
 async def save_uploads(
-    session: LLMSession, files: list[UploadFile]
+    session: LLMSession, files: list[UploadFile], model: str | None = None
 ) -> list[ImageInput] | None:
     """
     Save uploaded files for the tools. Returns the files to send to the model inline,
     and the names of the data files that the model reaches through the tools instead.
+    ``model`` reads data-file headers when the parser misses critical fields.
     """
     if not files:
         return None
@@ -43,7 +44,7 @@ async def save_uploads(
         )
         if is_csv or is_dsc_text:
             await session.register_uploaded_file(
-                file.filename or "uploaded-file", file_data
+                file.filename or "uploaded-file", file_data, model=model
             )
         if should_send_to_llm_context(file.content_type):
             images.append(ImageInput(data=file_data, mime_type=file.content_type))
@@ -111,7 +112,9 @@ async def stream_chat(request: Request):
         raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
 
     try:
-        images = await save_uploads(llm_service.get_session(session_id), files)
+        images = await save_uploads(
+            llm_service.get_session(session_id), files, model=model
+        )
 
         return StreamingResponse(
             llm_service.get_session(session_id).stream_chat_response(
