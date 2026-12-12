@@ -47,12 +47,17 @@ def _is_positive_finite(value: Any) -> bool:
 def _missing_critical_header_fields(metadata: dict[str, Any]) -> list[str]:
     missing = []
     sample_mass = metadata.get("sample_mass_mg")
-    if sample_mass is None:
-        sample_mass = metadata.get("sample_mass")
+    if sample_mass is None and metadata.get("sample_mass_unit") in ("mg", "g", "ug"):
+        sample_mass = metadata.get("sample_mass_value", metadata.get("sample_mass"))
     if not _is_positive_finite(sample_mass):
         missing.append("sample_mass")
     heating_rate = metadata.get("heating_rate_C_per_min")
-    if heating_rate is None:
+    if heating_rate is None and metadata.get("heating_rate_unit") in (
+        "C/min",
+        "K/min",
+        "C/s",
+        "K/s",
+    ):
         heating_rate = metadata.get("heating_rate")
     if not _is_positive_finite(heating_rate):
         missing.append("heating_rate")

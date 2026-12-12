@@ -104,12 +104,12 @@ def _enthalpy_metadata_status(metadata: dict[str, Any]) -> tuple[
     if endo_up is None:
         missing.append("whether endothermic peaks point up or down")
 
-    heating_rate = _meta_float(metadata, "heating_rate_C_per_min", "heating_rate")
+    heating_rate = _meta_float(metadata, "heating_rate_C_per_min")
     if heating_rate is None or heating_rate <= 0:
         heating_rate = None
         missing.append("the heating rate in °C/min")
 
-    sample_mass = _meta_float(metadata, "sample_mass_mg", "sample_mass")
+    sample_mass = _meta_float(metadata, "sample_mass_mg")
     if sample_mass is not None and sample_mass <= 0:
         sample_mass = None
 
@@ -136,8 +136,9 @@ def _enthalpy_metadata_status(metadata: dict[str, Any]) -> tuple[
         "sample mass, heating rate, endotherm direction or heat-flow normalization. "
         "Never call it with a value the user did not state. For source units, ask for "
         "a file with units labeled in the measurement column headers; do not guess or "
-        "manually override them. sample_mass_unit is "
-        "mg, g or ug; heating_rate_unit is C/min, K/min, C/s or K/s; endothermic_direction "
+        "manually override them. sample_mass_unit is required and must be mg, g or ug; "
+        "heating_rate_unit is "
+        "required and must be C/min, K/min, C/s or K/s; endothermic_direction "
         "is 'up' or 'down' (the way endothermic peaks point on the plot); "
         "heat_flow_normalized is true when the heat flow is already per gram (mW/mg or W/g). "
         "Use confirm to accept a value found in the file as it is, e.g. "
@@ -163,7 +164,9 @@ async def set_metadata(  # pylint: disable=too-many-positional-arguments,too-man
 
     changes: dict[str, Any] = {}
     if sample_mass is not None:
-        unit = (sample_mass_unit or "mg").replace("µ", "u").lower()
+        if sample_mass_unit is None:
+            return "Please provide the sample-mass unit (mg, g or ug); it cannot be assumed."
+        unit = sample_mass_unit.replace("µ", "u").replace("μ", "u").lower()
         if not math.isfinite(sample_mass) or sample_mass <= 0 or unit not in MASS_UNITS:
             return f"Sample mass must be positive, in mg, g or ug (got {sample_mass} {unit})."
         mass_mg = sample_mass * {"mg": 1, "g": 1000, "ug": 0.001}[unit]
@@ -171,8 +174,13 @@ async def set_metadata(  # pylint: disable=too-many-positional-arguments,too-man
         changes["sample_mass_value"] = mass_mg
         changes["sample_mass_unit"] = "mg"
     if heating_rate is not None:
+        if heating_rate_unit is None:
+            return (
+                "Please provide the heating-rate unit (C/min, K/min, C/s or K/s); "
+                "it cannot be assumed."
+            )
         unit = (
-            (heating_rate_unit or "C/min")
+            heating_rate_unit
             .replace("°", "")
             .replace("º", "")
             .replace(" ", "")

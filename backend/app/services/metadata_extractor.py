@@ -391,23 +391,32 @@ def extract_from_header_text(  # pylint: disable=too-many-branches,too-many-stat
             out["sample_name"] = match.group(1).strip()
         if match := HEADER_PATTERNS["sample_mass"].match(metadata_line):
             value = _dec(match.group(1))
-            unit = (match.group(2) or "mg").lower().replace("µ", "u").replace("μ", "u")
+            raw_unit = match.group(2)
+            unit = (
+                raw_unit.lower().replace("µ", "u").replace("μ", "u")
+                if raw_unit
+                else None
+            )
             if value is not None:
                 out["sample_mass_value"] = value
                 out["sample_mass_unit"] = unit
-                out["sample_mass_mg"] = float(
-                    value * {"mg": 1, "g": 1000, "ug": Decimal("0.001")}[unit]
-                )
+                if unit in ("mg", "g", "ug"):
+                    out["sample_mass_mg"] = float(
+                        value * {"mg": 1, "g": 1000, "ug": Decimal("0.001")}[unit]
+                    )
         if match := HEADER_PATTERNS["heating_rate"].match(
             metadata_line
         ) or METHOD_HEATING_RATE.search(metadata_line):
             value = _dec(match.group(1))
-            unit = _rate_unit(match.group(2)) or "C/min"
+            unit = _rate_unit(match.group(2))
             if value is not None:
-                value = _rate_c_per_min(value, unit)
                 out["heating_rate_value"] = value
-                out["heating_rate_unit"] = "C/min"
-                out["heating_rate_C_per_min"] = float(value)
+                out["heating_rate_unit"] = unit
+                if unit is not None:
+                    value_c_per_min = _rate_c_per_min(value, unit)
+                    out["heating_rate_value"] = value_c_per_min
+                    out["heating_rate_unit"] = "C/min"
+                    out["heating_rate_C_per_min"] = float(value_c_per_min)
         if match := HEADER_PATTERNS["crucible"].match(metadata_line):
             text = match.group(1).strip()
             out["crucible_type"] = text
