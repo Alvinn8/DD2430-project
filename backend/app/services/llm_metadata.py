@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel
@@ -31,9 +30,9 @@ Header:
 
 class LLMHeaderFields(BaseModel):
     sample_name: Optional[str] = None
-    sample_mass_value: Optional[Decimal] = None
+    sample_mass_value: Optional[float] = None
     sample_mass_unit: Optional[Literal["mg", "g", "ug"]] = None
-    heating_rate_value: Optional[Decimal] = None
+    heating_rate_value: Optional[float] = None
     heating_rate_unit: Optional[Literal["C/min", "K/min", "K/s", "C/s"]] = None
     endothermic_direction: Optional[Literal["up", "down"]] = None
     crucible_type: Optional[str] = None
