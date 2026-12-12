@@ -12,11 +12,7 @@ import pandas as pd
 from langchain.tools import tool, ToolRuntime
 from matplotlib.figure import Figure
 from app.tools.DSCReader import read_standardized_dsc_file
-from app.tools.GlassTransitionAnalysis import find_glass_transition
-from app.tools.DSCReader import (
-    read_standardized_dsc_file,
-    read_standardized_dsc_metadata,
-)
+from app.tools.DSCReader import read_standardized_dsc_file
 from app.tools.GlassTransitionAnalysis import (
     analyze_dsc_with_visual_agent,
     default_tg_reference_examples,
@@ -65,7 +61,9 @@ def _meta_float(metadata, *keys):
     return None
 
 
-def _missing_unit_metadata(metadata: dict[str, Any], required: tuple[str, ...]) -> list[str]:
+def _missing_unit_metadata(
+    metadata: dict[str, Any], required: tuple[str, ...]
+) -> list[str]:
     """Return required canonical units absent from this file's session metadata."""
     return [
         label
@@ -89,9 +87,9 @@ def _unit_preflight_message(
     )
 
 
-def _enthalpy_metadata_status(metadata: dict[str, Any]) -> tuple[
-    list[str], bool | None, float | None, float | None, bool | None
-]:
+def _enthalpy_metadata_status(
+    metadata: dict[str, Any],
+) -> tuple[list[str], bool | None, float | None, float | None, bool | None]:
     """Return missing enthalpy prerequisites and their normalized values."""
     missing = _missing_unit_metadata(
         metadata, ("temperature_unit", "heat_flow_unit", "time_unit")
@@ -180,8 +178,7 @@ async def set_metadata(  # pylint: disable=too-many-positional-arguments,too-man
                 "it cannot be assumed."
             )
         unit = (
-            heating_rate_unit
-            .replace("°", "")
+            heating_rate_unit.replace("°", "")
             .replace("º", "")
             .replace(" ", "")
             .replace("c", "C")
