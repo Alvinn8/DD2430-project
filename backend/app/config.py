@@ -35,11 +35,26 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE: int = 10 * 1024 * 1024  # 10MB
     ALLOWED_FILE_EXTENSIONS: List[str] = [".csv", ".txt", ".xls", ".xlsx"]
 
-    # GCP
+    # LLM provider. Any LangChain `init_chat_model` provider works, e.g.
+    # google_genai, openai, anthropic, ollama, azure_openai, bedrock_converse.
+    # Providers need their package installed (langchain-<provider>).
+    LLM_PROVIDER: str = "google_genai"
+    # Chat agent and header metadata extraction.
+    DEFAULT_MODEL: str = "gemini-2.5-flash"
+    # Glass transition detection; must accept image input.
+    VISION_MODEL: str = "gemini-2.5-pro"
+    # Models offered in the UI. Empty: ask Google for its list, or offer only
+    # DEFAULT_MODEL for other providers.
+    LLM_MODELS: List[str] = []
+    # For non-Google providers, e.g. http://localhost:11434 for a local Ollama or the
+    # /v1 URL of an OpenAI-compatible server.
+    LLM_BASE_URL: str = ""
+    LLM_API_KEY: str = ""
+
+    # GCP (only used when LLM_PROVIDER is google_genai or google_vertexai)
     GCP_PROJECT_ID: str = ""
     # Publisher Gemini models are available through the global endpoint.
     GCP_LOCATION: str = "global"
-    DEFAULT_MODEL: str = "gemini-2.5-flash"
 
     class Config:
         env_file = ".env"

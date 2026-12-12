@@ -9,10 +9,8 @@ from dataclasses import dataclass
 from os import path
 from pathlib import Path
 from typing import Any, AsyncGenerator, List, Optional
-import google.genai
 import pandas as pd
 from langchain.agents import create_agent
-from langchain.chat_models import init_chat_model
 from langchain.messages import (
     HumanMessage,
     AIMessage,
@@ -22,6 +20,7 @@ from langchain.messages import (
 )
 from app.config import settings
 from app.models import ImageInput
+from app.services import llm_provider
 from app.services.llm_metadata import (
     CRITICAL_HEADER_FIELDS,
     extract_missing_with_llm,
@@ -102,14 +101,6 @@ def _merge_llm_header_fields(
 
 class LLMService:
     def __init__(self):
-        # Initializes using Application Default Credentials or GCP_PROJECT_ID.
-        # LangChain has no API for listing models :(
-        # Use Google GenAI directly
-        self.client = google.genai.Client(
-            vertexai=True,
-            project=settings.GCP_PROJECT_ID,
-            location=settings.GCP_LOCATION,
-        )
         self._agents: dict[str, object] = {}
         self._sessions: dict[str, LLMSession] = {}
 
@@ -122,49 +113,16 @@ class LLMService:
     def get_agent(self, model: str):
         """Return a cached tool-calling agent for the given model name."""
         if model not in self._agents:
-            chat_model = init_chat_model(
-                model,
-                model_provider="google_genai",
-                vertexai=True,
-                project=settings.GCP_PROJECT_ID,
-                location=settings.GCP_LOCATION,
-            )
             self._agents[model] = create_agent(
-                model=chat_model, tools=TOOLS, context_schema=SessionContext
+                model=llm_provider.get_chat_model(model),
+                tools=TOOLS,
+                context_schema=SessionContext,
             )
         return self._agents[model]
 
     async def list_models(self) -> list[str]:
-        """Return model names available through the configured Vertex project."""
-        loop = asyncio.get_running_loop()
-        excluded_model_tokens = (
-            "embedding",
-            "segmentation",
-            "tts",
-            "live",
-            "audio",
-        )
-
-        def get_models() -> list[str]:
-            models: list[str] = []
-            for model in self.client.models.list():
-                if model.name is None:
-                    continue
-
-                model_name = model.name.lower()
-                if any(token in model_name for token in excluded_model_tokens):
-                    continue
-
-                supported_actions = model.supported_actions or []
-                if supported_actions:
-                    if "generateContent" not in supported_actions:
-                        continue
-
-                models.append(model.name)
-
-            return models
-
-        return await loop.run_in_executor(None, get_models)
+        """Return model names the user can pick, with the default model first."""
+        return await llm_provider.list_models()
 
 
 def _event(event_type: str, **fields) -> str:

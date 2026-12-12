@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -50,10 +51,13 @@ async def save_uploads(
 
 
 @router.get("/models")
-async def list_models() -> dict[str, list[str]]:
+async def list_models() -> dict[str, Any]:
     """List models available through the configured LLM provider."""
     try:
-        return {"models": await llm_service.list_models()}
+        return {
+            "models": await llm_service.list_models(),
+            "default": settings.DEFAULT_MODEL,
+        }
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"Unable to list available models: {exc}"
@@ -98,7 +102,7 @@ async def stream_chat(request: Request):
             ) from exc
         session_id = payload.session_id
         prompt = payload.prompt
-        model = payload.model
+        model = payload.model or settings.DEFAULT_MODEL
 
     if not session_id:
         raise HTTPException(status_code=400, detail="Session id is required.")
