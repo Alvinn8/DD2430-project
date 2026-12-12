@@ -1,13 +1,16 @@
 # app/services/llm_service.py
 import asyncio
 import base64
+import io
 import json
+import math
 import tempfile
 from dataclasses import dataclass
 from os import path
 from pathlib import Path
 from typing import Any, AsyncGenerator, List, Optional
 import google.genai
+import pandas as pd
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain.messages import (
@@ -19,13 +22,82 @@ from langchain.messages import (
 )
 from app.config import settings
 from app.models import ImageInput
+from app.services.llm_metadata import (
+    CRITICAL_HEADER_FIELDS,
+    extract_missing_with_llm,
+)
 from app.services.llm_tools import TOOLS, SessionContext
+from app.services.metadata_extractor import parse_dsc_header_and_text
 
 basepath = path.dirname(__file__)
 with open(
     path.join(basepath, "..", "..", "prompts", "main.md"), "r", encoding="utf-8"
 ) as f:
     SYSTEM_PROMPT = f.read()
+
+
+def _is_positive_finite(value: Any) -> bool:
+    try:
+        numeric_value = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(numeric_value) and numeric_value > 0
+
+
+def _missing_critical_header_fields(metadata: dict[str, Any]) -> list[str]:
+    missing = []
+    sample_mass = metadata.get("sample_mass_mg")
+    if sample_mass is None and metadata.get("sample_mass_unit") in ("mg", "g", "ug"):
+        sample_mass = metadata.get("sample_mass_value", metadata.get("sample_mass"))
+    if not _is_positive_finite(sample_mass):
+        missing.append("sample_mass")
+    heating_rate = metadata.get("heating_rate_C_per_min")
+    if heating_rate is None and metadata.get("heating_rate_unit") in (
+        "C/min",
+        "K/min",
+        "C/s",
+        "K/s",
+    ):
+        heating_rate = metadata.get("heating_rate")
+    if not _is_positive_finite(heating_rate):
+        missing.append("heating_rate")
+    if metadata.get("endothermic_direction") not in ("up", "down"):
+        missing.append("endothermic_direction")
+    return [field for field in CRITICAL_HEADER_FIELDS if field in missing]
+
+
+def _merge_llm_header_fields(
+    metadata: dict[str, Any], fields: dict[str, Any]
+) -> None:
+    mass_value = fields.get("sample_mass_value")
+    mass_unit = fields.get("sample_mass_unit")
+    if mass_value is not None and mass_unit is not None:
+        mass_mg = float(mass_value) * {"mg": 1, "g": 1000, "ug": 0.001}[mass_unit]
+        if _is_positive_finite(mass_mg):
+            metadata.update(
+                {
+                    "sample_mass_value": mass_value,
+                    "sample_mass_unit": mass_unit,
+                    "sample_mass_mg": mass_mg,
+                }
+            )
+
+    rate_value = fields.get("heating_rate_value")
+    rate_unit = fields.get("heating_rate_unit")
+    if rate_value is not None and rate_unit is not None:
+        rate_c_per_min = float(rate_value) * (60 if rate_unit.endswith("/s") else 1)
+        if _is_positive_finite(rate_c_per_min):
+            metadata.update(
+                {
+                    "heating_rate_value": rate_c_per_min,
+                    "heating_rate_unit": "C/min",
+                    "heating_rate_C_per_min": rate_c_per_min,
+                }
+            )
+
+    direction = fields.get("endothermic_direction")
+    if direction in ("up", "down"):
+        metadata["endothermic_direction"] = direction
 
 
 class LLMService:
@@ -204,9 +276,20 @@ class LLMSession:
         self.messages: list[AnyMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
         self._lock = asyncio.Lock()
 
-    def register_uploaded_file(self, filename: str, data: bytes) -> str:
+    async def register_uploaded_file(self, filename: str, data: bytes) -> str:
         """Persist an uploaded file and make it available to the analysis tools."""
         safe_name = Path(filename).name or "uploaded-file"
+        if safe_name.endswith("_metadata.csv"):
+            metadata_frame = pd.read_csv(io.BytesIO(data))
+            if metadata_frame.empty:
+                raise ValueError(f"Metadata file '{safe_name}' is empty.")
+            data_name = safe_name.removesuffix("_metadata.csv") + ".csv"
+            metadata = metadata_frame.iloc[0].to_dict()
+            self.context.metadata_by_file.setdefault(data_name, {}).update(
+                {str(key): value for key, value in metadata.items()}
+            )
+            return safe_name
+
         destination = self._upload_dir / safe_name
         suffix = 1
         while destination.exists():
@@ -217,9 +300,13 @@ class LLMSession:
             suffix += 1
 
         destination.write_bytes(data)
-        if destination.name.endswith("_metadata.csv"):
-            # Metadata is read alongside its data file, so it is not selectable on its own
-            return destination.name
+        extracted, header_text = parse_dsc_header_and_text(data, destination.name)
+        extracted.update(self.context.metadata_by_file.get(destination.name, {}))
+        missing = _missing_critical_header_fields(extracted)
+        if missing:
+            llm_fields = await extract_missing_with_llm(header_text, missing)
+            _merge_llm_header_fields(extracted, llm_fields)
+        self.context.metadata_by_file[destination.name] = extracted
         self.context.dsc_files_available.append(destination.name)
         self.context.current_dsc_file = destination.name
         return destination.name
@@ -230,6 +317,7 @@ class LLMSession:
         (self._upload_dir / name).unlink(missing_ok=True)
         if name in self.context.dsc_files_available:
             self.context.dsc_files_available.remove(name)
+        self.context.metadata_by_file.pop(name, None)
         if self.context.current_dsc_file == name:
             self.context.current_dsc_file = None
 

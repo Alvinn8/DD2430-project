@@ -24,11 +24,12 @@ def calculate_heating_rate(
     temperature_data = np.asarray(temperature_data)
     time_data = np.asarray(time_data)
 
-    # Perform linear regression
-    A = np.vstack([time_data, np.ones(len(time_data))]).T
+    # Convert seconds to minutes so the reported slope is in °C/min.
+    time_minutes = time_data / 60
+    A = np.vstack([time_minutes, np.ones(len(time_minutes))]).T
     m, c = np.linalg.lstsq(A, temperature_data, rcond=None)[0]
 
-    predicted = m * time_data + c
+    predicted = m * time_minutes + c
     ss_res = np.sum((temperature_data - predicted) ** 2)
     ss_tot = np.sum((temperature_data - np.mean(temperature_data)) ** 2)
     r_squared = 1.0 - (ss_res / ss_tot) if ss_tot != 0 else np.nan
@@ -48,8 +49,9 @@ def plot_heating_rate(temperature_data: np.ndarray, time_data: np.ndarray) -> Fi
     heating_rate, r_squared = calculate_heating_rate(temperature_data, time_data)
 
     # Create a linear fit line
-    fit_line = heating_rate * time_data + np.mean(
-        temperature_data - heating_rate * time_data
+    time_minutes = time_data / 60
+    fit_line = heating_rate * time_minutes + np.mean(
+        temperature_data - heating_rate * time_minutes
     )
 
     # Plotting
@@ -63,7 +65,7 @@ def plot_heating_rate(temperature_data: np.ndarray, time_data: np.ndarray) -> Fi
         color="red",
         linestyle="--",
     )
-    ax.set_xlabel("Time")
+    ax.set_xlabel("Time (s)")
     ax.set_ylabel("Temperature (°C)")
     ax.set_title("Heating Rate Calculation")
     ax.legend()

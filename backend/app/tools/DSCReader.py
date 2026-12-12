@@ -2,7 +2,11 @@
 
 # pylint: disable=invalid-name
 
+from pathlib import Path
+
 import pandas as pd
+
+from app.services.metadata_extractor import parse_dsc_data_file
 
 
 def read_dsc_file(file_path):
@@ -20,44 +24,16 @@ def read_dsc_file(file_path):
     return df
 
 
-REQUIRED_COLUMNS = ("temperature_C", "heat_flow_mW")
-
-
 def read_standardized_dsc_file(file_path):
     """
-    Reads a DSC data file in the standardized format.
+    Reads a DSC CSV and converts supported measurement units to standard units.
 
     Parameters:
-    - file_path: str, path to the .csv data file with the columns
-      time_min, temperature_C and heat_flow_mW.
+    - file_path: str, path to a CSV with time, temperature and heat-flow columns.
 
     Returns:
-    - df: pandas DataFrame with the three columns. Missing values are NaN.
+    - df: DataFrame with time_s, temperature_C and heat_flow_mW columns.
     """
-    df = pd.read_csv(file_path)
-    missing = [column for column in REQUIRED_COLUMNS if column not in df.columns]
-    if missing:
-        raise ValueError(
-            f"missing columns {missing} (found {list(df.columns)}); "
-            "this is not a standardized DSC data file"
-        )
-    return df
-
-
-def read_standardized_dsc_metadata(file_path):
-    """
-    Reads the metadata belonging to a standardized DSC data file, if it exists.
-
-    Parameters:
-    - file_path: str, path to the .csv data file. The metadata is read from
-      the file with the same name ending in _metadata.csv.
-
-    Returns:
-    - metadata: dict with the metadata columns, or None if there is no metadata file.
-    """
-    metadata_path = file_path.removesuffix(".csv") + "_metadata.csv"
-    try:
-        df = pd.read_csv(metadata_path)
-    except FileNotFoundError:
-        return None
-    return df.iloc[0].to_dict()
+    path = Path(file_path)
+    normalized, _ = parse_dsc_data_file(path.read_bytes(), path.name)
+    return normalized

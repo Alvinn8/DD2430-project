@@ -5,11 +5,14 @@ import io
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
+from typing import Any
 import numexpr
 import numpy as np
 import pandas as pd
 from langchain.tools import tool, ToolRuntime
 from matplotlib.figure import Figure
+from app.tools.DSCReader import read_standardized_dsc_file
+from app.tools.GlassTransitionAnalysis import find_glass_transition
 from app.tools.DSCReader import (
     read_standardized_dsc_file,
     read_standardized_dsc_metadata,
@@ -22,6 +25,14 @@ from app.tools.MeltingPointAnalysis import find_melting_point
 from app.tools.EnthalpyAnalysis import analyze_enthalpy, plot_enthalpy
 from app.tools.HeatingRate import calculate_heating_rate, plot_heating_rate
 
+MASS_UNITS = {"mg", "g", "ug"}
+RATE_UNITS = {"C/min", "K/min", "C/s", "K/s"}
+STANDARD_UNITS = {
+    "temperature_unit": ("C", "temperature"),
+    "heat_flow_unit": ("mW", "heat flow"),
+    "time_unit": ("s", "time"),
+}
+
 
 @dataclass
 class SessionContext:
@@ -33,6 +44,7 @@ class SessionContext:
     # File names (not paths) of the uploaded DSC files, relative to upload_dir
     current_dsc_file: str | None = None
     dsc_files_available: list[str] = field(default_factory=list)
+    metadata_by_file: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def dsc_file_path(self, file_name: str) -> str:
         """Construct the full path of an uploaded DSC file from its name."""
@@ -53,6 +65,156 @@ def _meta_float(metadata, *keys):
     return None
 
 
+def _missing_unit_metadata(metadata: dict[str, Any], required: tuple[str, ...]) -> list[str]:
+    """Return required canonical units absent from this file's session metadata."""
+    return [
+        label
+        for key in required
+        for expected, label in (STANDARD_UNITS[key],)
+        if metadata.get(key) != expected
+    ]
+
+
+def _unit_preflight_message(
+    file_name: str, metadata: dict[str, Any], required: tuple[str, ...]
+) -> str | None:
+    missing = _missing_unit_metadata(metadata, required)
+    if not missing:
+        return None
+    return (
+        f"Cannot analyze '{file_name}' yet. Ask the user for the source units for "
+        + ", ".join(missing)
+        + " and request a file with those units labeled in its column headers. "
+        "The tools normalize data to °C, mW and s."
+    )
+
+
+def _enthalpy_metadata_status(metadata: dict[str, Any]) -> tuple[
+    list[str], bool | None, float | None, float | None, bool | None
+]:
+    """Return missing enthalpy prerequisites and their normalized values."""
+    missing = _missing_unit_metadata(
+        metadata, ("temperature_unit", "heat_flow_unit", "time_unit")
+    )
+    if missing:
+        missing = [f"source units for {unit}" for unit in missing]
+
+    direction = metadata.get("endothermic_direction")
+    endo_up = direction == "up" if direction in ("up", "down") else None
+    if endo_up is None:
+        missing.append("whether endothermic peaks point up or down")
+
+    heating_rate = _meta_float(metadata, "heating_rate_C_per_min")
+    if heating_rate is None or heating_rate <= 0:
+        heating_rate = None
+        missing.append("the heating rate in °C/min")
+
+    sample_mass = _meta_float(metadata, "sample_mass_mg")
+    if sample_mass is not None and sample_mass <= 0:
+        sample_mass = None
+
+    raw_normalized = metadata.get("is_mass_normalized")
+    if isinstance(raw_normalized, (bool, np.bool_)):
+        heat_flow_normalized = bool(raw_normalized)
+        if not heat_flow_normalized and sample_mass is None:
+            missing.append("the sample mass in mg")
+    else:
+        heat_flow_normalized = None
+        missing.append(
+            "whether heat flow is already normalized per gram; if not, the sample mass in mg"
+        )
+
+    return missing, endo_up, heating_rate, sample_mass, heat_flow_normalized
+
+
+@tool(
+    "set_metadata",
+    description=(
+        "Remember metadata the USER told you for the currently selected DSC file for "
+        "this session only, using "
+        "their exact values and units. Call it whenever the user answers a question about "
+        "sample mass, heating rate, endotherm direction or heat-flow normalization. "
+        "Never call it with a value the user did not state. For source units, ask for "
+        "a file with units labeled in the measurement column headers; do not guess or "
+        "manually override them. sample_mass_unit is required and must be mg, g or ug; "
+        "heating_rate_unit is "
+        "required and must be C/min, K/min, C/s or K/s; endothermic_direction "
+        "is 'up' or 'down' (the way endothermic peaks point on the plot); "
+        "heat_flow_normalized is true when the heat flow is already per gram (mW/mg or W/g). "
+        "Use confirm to accept a value found in the file as it is, e.g. "
+        "['sample_mass'] after the user agrees."
+    ),
+)
+async def set_metadata(  # pylint: disable=too-many-positional-arguments,too-many-return-statements,too-many-branches
+    runtime: ToolRuntime[SessionContext],
+    sample_mass: float | None = None,
+    sample_mass_unit: str | None = None,
+    heating_rate: float | None = None,
+    heating_rate_unit: str | None = None,
+    endothermic_direction: str | None = None,
+    heat_flow_normalized: bool | None = None,
+    confirm: list[str] | None = None,
+) -> str:
+    ctx = runtime.context
+    if ctx is None:
+        return "No session is currently active."
+    name = ctx.current_dsc_file
+    if name is None:
+        return "No DSC file is currently selected."
+
+    changes: dict[str, Any] = {}
+    if sample_mass is not None:
+        if sample_mass_unit is None:
+            return "Please provide the sample-mass unit (mg, g or ug); it cannot be assumed."
+        unit = sample_mass_unit.replace("µ", "u").replace("μ", "u").lower()
+        if not math.isfinite(sample_mass) or sample_mass <= 0 or unit not in MASS_UNITS:
+            return f"Sample mass must be positive, in mg, g or ug (got {sample_mass} {unit})."
+        mass_mg = sample_mass * {"mg": 1, "g": 1000, "ug": 0.001}[unit]
+        changes["sample_mass_mg"] = mass_mg
+        changes["sample_mass_value"] = mass_mg
+        changes["sample_mass_unit"] = "mg"
+    if heating_rate is not None:
+        if heating_rate_unit is None:
+            return (
+                "Please provide the heating-rate unit (C/min, K/min, C/s or K/s); "
+                "it cannot be assumed."
+            )
+        unit = (
+            heating_rate_unit
+            .replace("°", "")
+            .replace("º", "")
+            .replace(" ", "")
+            .replace("c", "C")
+            .replace("k", "K")
+        )
+        if (
+            not math.isfinite(heating_rate)
+            or heating_rate <= 0
+            or unit not in RATE_UNITS
+        ):
+            return f"Heating rate must be positive, in C/min, K/min, C/s or K/s (got {heating_rate} {unit})."
+        rate = heating_rate * (60 if unit.endswith("/s") else 1)
+        changes["heating_rate_C_per_min"] = rate
+        changes["heating_rate_value"] = rate
+        changes["heating_rate_unit"] = "C/min"
+    if endothermic_direction is not None:
+        if endothermic_direction.lower() not in ("up", "down"):
+            return "endothermic_direction must be 'up' or 'down'."
+        changes["endothermic_direction"] = endothermic_direction.lower()
+    if heat_flow_normalized is not None:
+        changes["is_mass_normalized"] = heat_flow_normalized
+    if not changes and not confirm:
+        return "Nothing to record: no value or confirmation was given."
+
+    metadata = ctx.metadata_by_file.setdefault(name, {})
+    metadata.update(changes)
+    if confirm:
+        confirmed_fields = set(metadata.get("confirmed_fields", []))
+        confirmed_fields.update(confirm)
+        metadata["confirmed_fields"] = sorted(confirmed_fields)
+    return f"Remembered for '{name}' this session: {', '.join(changes) or 'confirmations'}."
+
+
 @tool(
     "enthalpy_analysis",
     description=(
@@ -61,51 +223,50 @@ def _meta_float(metadata, *keys):
         "(1) a fit of the analytical DSC_N(T) model (Ghanbari et al. 2023), and "
         "(2) baseline-corrected numerical integration. Also returns the equilibrium "
         "melting temperature Tm0, peak, onset and endset temperatures, fit quality and "
-        "warnings. You MUST know whether endothermic peaks point up (endo_up=True) or "
-        "down; ask the user if unclear. The sample mass (mg) is needed unless the heat "
-        "flow is already normalized; it is read from the file metadata when available, "
-        "otherwise ask the user. Use t_min/t_max to isolate the event and to exclude a "
+        "warnings. Before running, check get_metadata. This tool uses only session metadata "
+        "and will refuse to calculate unless units, endothermic direction, heating rate, "
+        "and heat-flow normalization are known. If anything is missing, ask the user and "
+        "record their answer with set_metadata; never guess. The sample mass (mg) is "
+        "required unless heat flow is already normalized per gram. Use t_min/t_max to "
+        "isolate the event and to exclude a "
         "decomposition exotherm that follows melting. event is 'endothermic' for melting "
         "and 'exothermic' for crystallization or decomposition. baseline is 'linear' or "
         "'sigmoidal' (use sigmoidal if the baseline steps across the peak)."
     ),
 )
-def enthalpy_analysis(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def enthalpy_analysis(
     runtime: ToolRuntime[SessionContext],
-    endo_up: bool,
-    sample_mass: float | None = None,
-    heat_flow_normalized: bool = False,
-    heating_rate: float | None = None,
     event: str = "endothermic",
     t_min: float | None = None,
     t_max: float | None = None,
     fit_dcp: bool = True,
 ) -> str | list[dict]:
-    file_name = runtime.context.current_dsc_file
+    context = runtime.context
+    if context is None:
+        return "No session is currently active."
+    file_name = context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
-    file_path = runtime.context.dsc_file_path(file_name)
 
+    metadata = context.metadata_by_file.get(file_name, {})
+    missing, endo_up, heating_rate, sample_mass, heat_flow_normalized = (
+        _enthalpy_metadata_status(metadata)
+    )
+    if missing:
+        return (
+            "Cannot run enthalpy analysis yet. Ask the user for or confirm: "
+            + "; ".join(missing)
+            + ". Record provided values with set_metadata, then retry."
+        )
+    assert endo_up is not None
+    assert heating_rate is not None
+    assert heat_flow_normalized is not None
+
+    file_path = context.dsc_file_path(file_name)
     try:
         df = read_standardized_dsc_file(file_path)
-        metadata = read_standardized_dsc_metadata(file_path)
     except (OSError, ValueError, pd.errors.ParserError) as exc:
         return f"Could not read DSC file '{file_name}': {exc}"
-
-    if heating_rate is None:
-        heating_rate = _meta_float(metadata, "heating_rate", "heating_rate_C_per_min")
-    if heating_rate is None:
-        return (
-            "The heating rate is not in the metadata and was not given. "
-            "Ask the user for it (°C/min)."
-        )
-    if sample_mass is None and not heat_flow_normalized:
-        sample_mass = _meta_float(metadata, "sample_mass", "sample_mass_mg")
-    if sample_mass is None and not heat_flow_normalized:
-        return (
-            "The sample mass is not in the metadata and was not given. Ask the user for "
-            "the sample mass (mg), or whether the heat flow is already per gram."
-        )
 
     data = df.dropna(subset=["temperature_C", "heat_flow_mW"]).sort_values(
         "temperature_C"
@@ -156,17 +317,19 @@ def enthalpy_analysis(  # pylint: disable=too-many-arguments,too-many-positional
             "mime_type": "image/png",
         },
     ]
+
+
 def _heating_rate_arrays(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray] | None:
     """Return finite temperature/time pairs, or None when they are unavailable."""
-    required = ("time_min", "temperature_C")
+    required = ("time_s", "temperature_C")
     if any(column not in df.columns for column in required):
         return None
 
     data = df[list(required)].apply(pd.to_numeric, errors="coerce").dropna()
-    if len(data) < 2 or data["time_min"].nunique() < 2:
+    if len(data) < 2 or data["time_s"].nunique() < 2:
         return None
 
-    return data["temperature_C"].to_numpy(), data["time_min"].to_numpy()
+    return data["temperature_C"].to_numpy(), data["time_s"].to_numpy()
 
 
 @tool(
@@ -192,18 +355,19 @@ def select_dsc_file(runtime: ToolRuntime[SessionContext], file_name: str) -> str
 
 @tool(
     "get_metadata",
-    description="Get the metadata of the currently selected DSC file.",
+    description=(
+        "Read metadata and normalized units for the currently selected DSC file this "
+        "session. Always check this before analysis; do not infer missing values."
+    ),
 )
 def get_metadata(runtime: ToolRuntime[SessionContext]) -> str:
-    file_name = runtime.context.current_dsc_file
+    context = runtime.context
+    if context is None:
+        return "No session is currently active."
+    file_name = context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
-    file_path = runtime.context.dsc_file_path(file_name)
-
-    try:
-        metadata = read_standardized_dsc_metadata(file_path)
-    except (OSError, ValueError) as exc:
-        return f"Could not read metadata from DSC file '{file_name}': {exc}"
+    metadata = context.metadata_by_file.get(file_name)
 
     if not metadata:
         return f"No metadata available for DSC file '{file_name}'."
@@ -227,11 +391,16 @@ def plot_dsc(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("temperature_unit", "heat_flow_unit")
+    )
+    if unit_error:
+        return unit_error
     file_path = runtime.context.dsc_file_path(file_name)
 
     try:
         df = read_standardized_dsc_file(file_path)
-        metadata = read_standardized_dsc_metadata(file_path)
     except (OSError, ValueError, pd.errors.ParserError) as exc:
         return f"Could not read DSC file '{file_name}': {exc}"
 
@@ -292,6 +461,12 @@ def get_calculated_heating_rate(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("time_unit", "temperature_unit")
+    )
+    if unit_error:
+        return unit_error
 
     file_path = runtime.context.dsc_file_path(file_name)
 
@@ -304,7 +479,7 @@ def get_calculated_heating_rate(
     if arrays is None:
         return (
             f"DSC file '{file_name}' does not contain usable numeric "
-            "'time_min' and 'temperature_C' data."
+            "'time_s' and 'temperature_C' data."
         )
 
     # Calculate the heating rate
@@ -326,6 +501,12 @@ def get_plot_heating_rate(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("time_unit", "temperature_unit")
+    )
+    if unit_error:
+        return unit_error
 
     file_path = runtime.context.dsc_file_path(file_name)
 
@@ -338,7 +519,7 @@ def get_plot_heating_rate(
     if arrays is None:
         return (
             f"DSC file '{file_name}' does not contain usable numeric "
-            "'time_min' and 'temperature_C' data."
+            "'time_s' and 'temperature_C' data."
         )
 
     image = plot_heating_rate(*arrays)
@@ -368,6 +549,12 @@ def get_heat_flow_at_temperature(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("temperature_unit", "heat_flow_unit")
+    )
+    if unit_error:
+        return unit_error
     file_path = runtime.context.dsc_file_path(file_name)
 
     try:
@@ -392,6 +579,12 @@ def extreme_value_in_range(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("temperature_unit", "heat_flow_unit")
+    )
+    if unit_error:
+        return unit_error
     file_path = runtime.context.dsc_file_path(file_name)
 
     try:
@@ -460,6 +653,12 @@ def melting_point_analysis(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("temperature_unit", "heat_flow_unit")
+    )
+    if unit_error:
+        return unit_error
     file_path = runtime.context.dsc_file_path(file_name)
 
     try:
@@ -513,6 +712,12 @@ def glass_transition_analysis(
     file_name = runtime.context.current_dsc_file
     if file_name is None:
         return "No DSC file is currently selected."
+    metadata = runtime.context.metadata_by_file.get(file_name, {})
+    unit_error = _unit_preflight_message(
+        file_name, metadata, ("temperature_unit", "heat_flow_unit")
+    )
+    if unit_error:
+        return unit_error
     file_path = runtime.context.dsc_file_path(file_name)
 
     try:
@@ -569,6 +774,7 @@ def calculator(expression: str) -> str:
 TOOLS = [
     dsc_file_status,
     select_dsc_file,
+    set_metadata,
     get_metadata,
     plot_dsc,
     get_heat_flow_at_temperature,
