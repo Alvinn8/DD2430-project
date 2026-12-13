@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -20,11 +21,12 @@ def should_send_to_llm_context(mime_type: str) -> bool:
 
 
 async def save_uploads(
-    session: LLMSession, files: list[UploadFile]
+    session: LLMSession, files: list[UploadFile], model: str | None = None
 ) -> list[ImageInput] | None:
     """
     Save uploaded files for the tools. Returns the files to send to the model inline,
     and the names of the data files that the model reaches through the tools instead.
+    ``model`` reads data-file headers when the parser misses critical fields.
     """
     if not files:
         return None
@@ -42,7 +44,7 @@ async def save_uploads(
         )
         if is_csv or is_dsc_text:
             await session.register_uploaded_file(
-                file.filename or "uploaded-file", file_data
+                file.filename or "uploaded-file", file_data, model=model
             )
         if should_send_to_llm_context(file.content_type):
             images.append(ImageInput(data=file_data, mime_type=file.content_type))
@@ -50,10 +52,13 @@ async def save_uploads(
 
 
 @router.get("/models")
-async def list_models() -> dict[str, list[str]]:
+async def list_models() -> dict[str, Any]:
     """List models available through the configured LLM provider."""
     try:
-        return {"models": await llm_service.list_models()}
+        return {
+            "models": await llm_service.list_models(),
+            "default": settings.DEFAULT_MODEL,
+        }
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"Unable to list available models: {exc}"
@@ -98,7 +103,7 @@ async def stream_chat(request: Request):
             ) from exc
         session_id = payload.session_id
         prompt = payload.prompt
-        model = payload.model
+        model = payload.model or settings.DEFAULT_MODEL
 
     if not session_id:
         raise HTTPException(status_code=400, detail="Session id is required.")
@@ -107,7 +112,9 @@ async def stream_chat(request: Request):
         raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
 
     try:
-        images = await save_uploads(llm_service.get_session(session_id), files)
+        images = await save_uploads(
+            llm_service.get_session(session_id), files, model=model
+        )
 
         return StreamingResponse(
             llm_service.get_session(session_id).stream_chat_response(

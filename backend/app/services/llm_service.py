@@ -9,10 +9,8 @@ from dataclasses import dataclass
 from os import path
 from pathlib import Path
 from typing import Any, AsyncGenerator, List, Optional
-import google.genai
 import pandas as pd
 from langchain.agents import create_agent
-from langchain.chat_models import init_chat_model
 from langchain.messages import (
     HumanMessage,
     AIMessage,
@@ -22,6 +20,7 @@ from langchain.messages import (
 )
 from app.config import settings
 from app.models import ImageInput
+from app.services import llm_provider
 from app.services.llm_metadata import (
     CRITICAL_HEADER_FIELDS,
     extract_missing_with_llm,
@@ -66,9 +65,7 @@ def _missing_critical_header_fields(metadata: dict[str, Any]) -> list[str]:
     return [field for field in CRITICAL_HEADER_FIELDS if field in missing]
 
 
-def _merge_llm_header_fields(
-    metadata: dict[str, Any], fields: dict[str, Any]
-) -> None:
+def _merge_llm_header_fields(metadata: dict[str, Any], fields: dict[str, Any]) -> None:
     mass_value = fields.get("sample_mass_value")
     mass_unit = fields.get("sample_mass_unit")
     if mass_value is not None and mass_unit is not None:
@@ -102,14 +99,6 @@ def _merge_llm_header_fields(
 
 class LLMService:
     def __init__(self):
-        # Initializes using Application Default Credentials or GCP_PROJECT_ID.
-        # LangChain has no API for listing models :(
-        # Use Google GenAI directly
-        self.client = google.genai.Client(
-            vertexai=True,
-            project=settings.GCP_PROJECT_ID,
-            location=settings.GCP_LOCATION,
-        )
         self._agents: dict[str, object] = {}
         self._sessions: dict[str, LLMSession] = {}
 
@@ -122,49 +111,16 @@ class LLMService:
     def get_agent(self, model: str):
         """Return a cached tool-calling agent for the given model name."""
         if model not in self._agents:
-            chat_model = init_chat_model(
-                model,
-                model_provider="google_genai",
-                vertexai=True,
-                project=settings.GCP_PROJECT_ID,
-                location=settings.GCP_LOCATION,
-            )
             self._agents[model] = create_agent(
-                model=chat_model, tools=TOOLS, context_schema=SessionContext
+                model=llm_provider.get_chat_model(model),
+                tools=TOOLS,
+                context_schema=SessionContext,
             )
         return self._agents[model]
 
     async def list_models(self) -> list[str]:
-        """Return model names available through the configured Vertex project."""
-        loop = asyncio.get_running_loop()
-        excluded_model_tokens = (
-            "embedding",
-            "segmentation",
-            "tts",
-            "live",
-            "audio",
-        )
-
-        def get_models() -> list[str]:
-            models: list[str] = []
-            for model in self.client.models.list():
-                if model.name is None:
-                    continue
-
-                model_name = model.name.lower()
-                if any(token in model_name for token in excluded_model_tokens):
-                    continue
-
-                supported_actions = model.supported_actions or []
-                if supported_actions:
-                    if "generateContent" not in supported_actions:
-                        continue
-
-                models.append(model.name)
-
-            return models
-
-        return await loop.run_in_executor(None, get_models)
+        """Return model names the user can pick, with the default model first."""
+        return await llm_provider.list_models()
 
 
 def _event(event_type: str, **fields) -> str:
@@ -276,7 +232,9 @@ class LLMSession:
         self.messages: list[AnyMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
         self._lock = asyncio.Lock()
 
-    async def register_uploaded_file(self, filename: str, data: bytes) -> str:
+    async def register_uploaded_file(
+        self, filename: str, data: bytes, model: str | None = None
+    ) -> str:
         """Persist an uploaded file and make it available to the analysis tools."""
         safe_name = Path(filename).name or "uploaded-file"
         if safe_name.endswith("_metadata.csv"):
@@ -304,7 +262,9 @@ class LLMSession:
         extracted.update(self.context.metadata_by_file.get(destination.name, {}))
         missing = _missing_critical_header_fields(extracted)
         if missing:
-            llm_fields = await extract_missing_with_llm(header_text, missing)
+            llm_fields = await extract_missing_with_llm(
+                header_text, missing, model=model
+            )
             _merge_llm_header_fields(extracted, llm_fields)
         self.context.metadata_by_file[destination.name] = extracted
         self.context.dsc_files_available.append(destination.name)
@@ -346,9 +306,11 @@ class LLMSession:
                     }
                 )
 
-        agent = self._service.get_agent(model if model else settings.DEFAULT_MODEL)
+        model = model or settings.DEFAULT_MODEL
+        agent = self._service.get_agent(model)
 
         async with self._lock:
+            self.context.model = model
             messages = [*self.messages, HumanMessage(content=content)]
             state = _AgentStreamState(messages=messages, seen=len(messages))
             async for event in _stream_agent_events(agent, state, self.context):

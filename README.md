@@ -29,7 +29,7 @@ Frontend (Vue 3, port 5173)
 Backend (FastAPI, port 8000)
         │
         ▼
-Agent (LangChain) ──► LLM (Gemini 2.5 Flash on Google Cloud Vertex AI)
+Agent (LangChain) ──► LLM (by default Gemini 2.5 Flash on Google Cloud Vertex AI)
         │
         ▼
 Python analysis tools (NumPy, SciPy, pandas, Matplotlib)
@@ -74,6 +74,25 @@ The key and the data files are **not** stored in the repository.
    ```
 
 API documentation is available at <http://localhost:8000/api/docs> while the backend is running.
+
+### Changing the LLM provider
+
+The LLM provider is set in `backend/.env` rather than in code. See `backend/.env.example`.
+For example, to use a local [Ollama](https://ollama.com/) server so no data leaves
+the machine:
+
+1. Add `langchain-ollama` to `backend/requirements.txt`.
+2. Set in `backend/.env`:
+
+   ```env
+   LLM_PROVIDER=ollama
+   DEFAULT_MODEL=qwen3-vl:8b
+   LLM_BASE_URL=http://host.docker.internal:11434
+   ```
+
+The model must support both tool calling and image input. Check that the model's page lists
+both "tools" and "vision" before choosing it. With a non-Google provider, the Google
+Cloud key is not needed.
 
 ### Manual analysis app (optional)
 

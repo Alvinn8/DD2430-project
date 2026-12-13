@@ -102,7 +102,7 @@ const exportPdf = async () => {
             <Transition name="model-menu">
               <div
                 v-if="isModelMenuOpen"
-                class="model-menu absolute left-0 top-full z-30 mt-2 min-w-[230px] overflow-hidden rounded-2xl border border-white/75 bg-[#F8FAFF]/90 p-1.5 shadow-[0_14px_35px_rgba(80,100,140,0.18)] backdrop-blur-2xl"
+                class="model-menu absolute left-0 top-full z-30 mt-2 max-h-[min(320px,calc(100dvh-200px))] min-w-[230px] overflow-y-auto overscroll-contain rounded-2xl border border-white/75 bg-[#F8FAFF]/90 p-1.5 shadow-[0_14px_35px_rgba(80,100,140,0.18)] backdrop-blur-2xl"
                 role="listbox"
               >
                 <button

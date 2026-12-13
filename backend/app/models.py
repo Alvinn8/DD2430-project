@@ -124,7 +124,7 @@ class ChatRequest(BaseModel):
     session_id: str = Field(..., description="Id of the chat session")
     prompt: str = Field(..., description="User prompt message")
     model: Optional[str] = Field(
-        default="gemini-2.5-flash", description="Target Gemini model"
+        default=None, description="Model name; the server's DEFAULT_MODEL when omitted"
     )
 
 

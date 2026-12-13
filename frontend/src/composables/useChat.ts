@@ -1,6 +1,5 @@
 // src/composables/useChat.ts
 import { onMounted, ref } from "vue";
-import { DEFAULT_MODEL } from "../config";
 import type { Message } from "../types/chat";
 
 type StreamEvent =
@@ -16,8 +15,8 @@ export function useChat() {
   const inputText = ref("");
   const isTyping = ref(false);
   const messages = ref<Message[]>([]);
-  const availableModels = ref<string[]>([DEFAULT_MODEL]);
-  const selectedModel = ref(DEFAULT_MODEL);
+  const availableModels = ref<string[]>([]);
+  const selectedModel = ref("");
   // Generate random session ID
   const sessionId = ref(randomSessionId());
 
@@ -28,10 +27,15 @@ export function useChat() {
         throw new Error(`Server returned status ${response.status}`);
       }
 
-      const payload = (await response.json()) as { models?: string[] };
+      const payload = (await response.json()) as {
+        models?: string[];
+        default?: string;
+      };
       if (payload.models?.length) {
         availableModels.value = payload.models;
-        if (!payload.models.includes(selectedModel.value)) {
+        if (payload.default && payload.models.includes(payload.default)) {
+          selectedModel.value = payload.default;
+        } else if (!payload.models.includes(selectedModel.value)) {
           selectedModel.value = payload.models[0];
         }
       }
